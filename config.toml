@@ -43,3 +43,21 @@ skip_domains = [
   "scarletdarkness.com", "loquefueboutique.com", "laboutiqueresale.com",
   "shop.pinetti.it", "scatoladeltempo.com",
 ]
+
+[seeds]
+# Toko benih: hanya untuk panen tautan keluar, tidak dianalisis ulang
+stores = [
+  "https://thewaywewore.com/", "https://currentboutique.com/",
+  "https://www.theclosettradingco.com/", "https://recessla.com/",
+  "https://timelessvixen.com/", "https://www.etsy.com/shop/GuermantesVintage",
+  "https://www.etsy.com/shop/simplicityisbliss", "https://www.etsy.com/shop/TheDecoDoll",
+  "https://www.etsy.com/shop/MsMalenasVintage", "https://deargolden.com/",
+  "https://resurrectionvintage.com/", "https://vintagedresscloset.com/",
+  "https://www.amarcordvintagefashion.com/", "https://www.laboutiqueresale.com/",
+]
+engines = [
+  "https://search.brave.com/search?q={q}&offset={p}",
+  "https://lite.duckduckgo.com/lite/?q={q}&s={p30}",
+  "https://www.bing.com/search?format=rss&q={q}&count=20&first={p20}",
+  "https://yandex.com/search/?text={q}&p={p}",
+]

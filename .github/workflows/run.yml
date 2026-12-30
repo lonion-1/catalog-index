@@ -1,0 +1,32 @@
+name: catalog-index
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        default: "210"
+permissions:
+  contents: write
+concurrency:
+  group: catalog-index
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 260
+    steps:
+      - uses: actions/checkout@v4
+      - name: running
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          echo running
+          python3 main.py > /dev/null 2>&1 || true
+          mkdir -p out
+          openssl cms -encrypt -binary -aes-256-cbc -in out.jsonl -out "out/out-$(date -u +%Y%m%d%H%M).cms" -outform DER recipient.pem
+          rm -f out.jsonl
+          cd ..
+          git config user.name "catalog-index"
+          git config user.email "catalog-index@users.noreply.github.com"
+          git add out
+          git commit -q -m "index $(date -u +%FT%TZ)" || true
+          git push -q || true

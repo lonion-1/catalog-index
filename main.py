@@ -3,6 +3,7 @@
 import html, json, os, re, sys, time, tomllib
 import urllib.request, urllib.robotparser, urllib.error
 from urllib.parse import urlparse, urljoin, quote_plus, unquote
+from dom import parse, products_from_jsonld, sitemap_urls
 
 UA = "CatalogIndex/1.0 (polite catalog indexer)"
 CFG = tomllib.load(open(os.environ.get("CONFIG", "config.toml"), "rb"))
@@ -43,15 +44,29 @@ def links(base, body):
             out.append(u.split("#")[0])
     return out
 
+STATS = {"discovered": 0, "analyzed": 0, "fetch_ok": 0, "fetch_blocked": 0}
+
+def seed_links():
+    for seed in CFG.get("seeds", {}).get("stores", []):
+        status, body = fetch(seed)
+        if status != 200 or not body:
+            continue
+        for link in parse(seed, body).links:
+            u, ctx = link["url"], (link["text"] + " " + link["url"]).lower()
+            host = urlparse(u).netloc.lower().removeprefix("www.")
+            if host and host != urlparse(seed).netloc.lower().removeprefix("www.") and \
+               any(k in ctx for k in ("vintage", "dress", "boutique", "consignment", "clothing", "fashion")):
+                yield u
+
 def discover():
     seen = set()
     for q in DISC["queries"]:
         for page in range(RUN["pages_per_query"]):
             if time.time() > DEADLINE:
                 return
-            found = []
-            for url in (f"https://lite.duckduckgo.com/lite/?q={quote_plus(q)}&s={page*30}",
-                        f"https://www.bing.com/search?format=rss&q={quote_plus(q)}&count=20&first={page*20+1}"):
+            found = list(seed_links()) if page == 0 and q == DISC["queries"][0] else []
+            for tpl in CFG.get("seeds", {}).get("engines", []):
+                url = tpl.format(q=quote_plus(q), p=page, p20=page*20+1, p30=page*30)
                 status, body = fetch(url)
                 if not body or status != 200:
                     continue
@@ -62,12 +77,15 @@ def discover():
                 host = urlparse(u).netloc.lower().removeprefix("www.")
                 if any(host == d or host.endswith("." + d) for d in DISC["skip_domains"]):
                     continue
-                if "bing." in host or "microsoft" in host:
+                if any(x in host for x in ("bing.", "microsoft", "shopify", "hcaptcha",
+                        "judge.me", "google", "gstatic", "cloudflare", "cdn.", "apps.",
+                        "api.", "shop.app", "duckduckgo", "brave.com", "yandex")):
                     continue
                 key = u if "etsy.com/shop/" in u else host
                 if key in seen:
                     continue
                 seen.add(key)
+                STATS["discovered"] += 1
                 yield u if "etsy.com/shop/" in u else f"https://{host}/"
 
 PRICE = re.compile(r'(?:\$|USD|€|£)\s?([\d,]+(?:\.\d{2})?)|Rp\s?([\d.]{6,})', re.I)
@@ -88,7 +106,12 @@ def analyze(start):
         if status != 200 or not body:
             continue
         pages.append(url)
-        text = re.sub(r'<[^>]+>', ' ', body)
+        dom = parse(url, body)
+        text = " ".join(dom.text)
+        for p in products_from_jsonld(dom.jsonld):
+            try: prices.append(float(p["price"]))
+            except (TypeError, ValueError): pass
+            if p["url"] and p["url"] not in product_urls: product_urls.append(p["url"])
         for m in PRICE.finditer(text):
             v = m.group(1) or m.group(2)
             try:
@@ -105,7 +128,7 @@ def analyze(start):
         low = body.lower()
         mannequin += sum(low.count(k) for k in ("mannequin", "dress form", "dress-form", "flat lay", "flat-lay", "ghost mannequin"))
         human += sum(low.count(k) for k in ("model wears", "on model", "model is wearing", "worn by"))
-        for u in links(url, body):
+        for u in [l["url"] for l in dom.links]:
             if urlparse(u).netloc != urlparse(start).netloc:
                 continue
             lu = u.lower()
@@ -119,6 +142,21 @@ def analyze(start):
                     queue.append(u)
     if not pages:
         return None
+    origin = f"{urlparse(start).scheme}://{urlparse(start).netloc}"
+    status, body = fetch(origin + "/products.json?limit=50")
+    if status == 200 and body:
+        try:
+            for p in json.loads(body).get("products", []):
+                product_urls.append(f"{origin}/products/{p.get('handle','')}")
+                for v in p.get("variants", []):
+                    try: prices.append(float(v["price"]))
+                    except (TypeError, ValueError, KeyError): pass
+        except Exception: pass
+    status, body = fetch(origin + "/sitemap.xml")
+    if status == 200 and body:
+        for u in sitemap_urls(body):
+            if "/products/" in u and u not in product_urls:
+                product_urls.append(u)
     prices = sorted(p for p in prices if 5 <= p <= 100000)
     above = [p for p in prices if p >= FILT["min_price_majority"]]
     band = [p for p in prices if FILT["price_band_low"] <= p <= FILT["price_band_high"]]
@@ -151,7 +189,9 @@ def main():
         if row:
             OUT.write(json.dumps(row, ensure_ascii=False) + "\n"); OUT.flush()
             n += 1
-    OUT.write(json.dumps({"summary": True, "stores": n, "ts": int(time.time())}) + "\n")
+    STATS["analyzed"] = n
+    print(json.dumps({"stats": STATS}), flush=True)
+    OUT.write(json.dumps({"summary": True, "stores": n, "stats": STATS, "ts": int(time.time())}) + "\n")
     OUT.close()
 
 if __name__ == "__main__":

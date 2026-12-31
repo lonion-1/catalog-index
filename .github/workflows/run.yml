@@ -46,6 +46,7 @@ jobs:
         env:
           INPUT_MODE: ${{ inputs.mode || 'run' }}
         run: |
+          python3 -m py_compile main.py dom.py detect.py
           python3 -c "import tomllib; tomllib.load(open('config.toml', 'rb'))"
           if [ "$INPUT_MODE" != "test" ]; then
             test -s recipient.pem || { echo "::error::recipient.pem tidak ditemukan atau kosong"; exit 1; }
@@ -56,7 +57,7 @@ jobs:
         if: ${{ inputs.mode == 'test' }}
         env:
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
-        run: python3 test_detect.py
+        run: python3 -u test_detect.py
 
       - name: Jalankan crawler & enkripsi
         if: ${{ inputs.mode != 'test' }}
@@ -67,12 +68,10 @@ jobs:
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
         run: |
           echo "Memulai catalog-index (batas ${MINUTES} menit)..."
-          PY_STATUS=0
-          python3 main.py 2> /tmp/catalog-index.err || PY_STATUS=$?
-          if [ -s /tmp/catalog-index.err ]; then
-            cat /tmp/catalog-index.err >&2
-          fi
-          rm -f /tmp/catalog-index.err
+          set +e
+          python3 -u main.py
+          PY_STATUS=$?
+          set -e
           if [ "$PY_STATUS" -ne 0 ]; then
             echo "::error::main.py keluar dengan kode $PY_STATUS"
           fi

@@ -1,2 +1,25 @@
 out.jsonl
 out.cms
+
+#
+out.jsonl
+*.tmp
+*.err
+*.log
+
+#
+model_quantized.onnx
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+#
+.env
+*.key
+*-private.pem
+private*.pem
+recipient-private.pem
+
+# OS
+.DS_Store

@@ -6,13 +6,33 @@ SESS = None
 LABELS = ["face", "hand", "person"]
 MODEL_URL = "https://huggingface.co/tinylens/face-hand-person-detector-small/resolve/main/onnx/model_quantized.onnx"
 
+def _download_model(url, path, timeout=60):
+    # Unduh ke file sementara dulu agar model tidak korup jika koneksi putus
+    tmp_path = f"{path}.tmp"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "CatalogIndex/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as f:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+        if os.path.getsize(tmp_path) == 0:
+            raise RuntimeError("File model hasil unduhan kosong (0 byte)")
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
+
 def _sess():
     global SESS
     if SESS is None:
         import onnxruntime as ort
         path = os.environ.get("DETECTOR_MODEL", "model_quantized.onnx")
-        if not os.path.exists(path):
-            urllib.request.urlretrieve(MODEL_URL, path)
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            timeout = int(os.environ.get("DETECTOR_TIMEOUT", "60"))
+            _download_model(MODEL_URL, path, timeout=timeout)
         SESS = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     return SESS
 

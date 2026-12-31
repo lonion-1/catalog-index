@@ -29,7 +29,7 @@ def label(d):
         return "sexy"
     return "skip-unclear"
 
-def run(minutes=15, skip_domains=(), seen_hosts=()):
+def run(minutes=15, skip_domains=("dreamstime","istockphoto","shutterstock","alamy","123rf","gettyimages","pinterest","etsy.com/listing"), seen_hosts=()):
     from detect import detect
     deadline = time.time() + minutes * 60
     queue, stats = [], {"queries": 0, "thumbs": 0, "sexy": 0, "skip": 0, "err": 0}

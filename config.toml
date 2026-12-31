@@ -180,7 +180,7 @@ skip_domains = [
   "amarcordvintagefashion.com", "deargolden.com", "resurrectionvintage.com",
   "vintagedresscloset.com", "forestgirlclothing.com", "peachyden.co.uk",
   "marlowandmae.com", "hearttroops.com", "frontierleather.com.au",
-  "scarletdarkness.com", "loquefueboutique.com", "laboutiqueresale.com",
+  "scarletdarkness.com", "1stdibs.com", "therealreal.com", "vestiairecollective.com", "fashionphile.com", "rebag.com", "poshmark.com", "depop.com", "chairish.com", "rubylane.com", "loquefueboutique.com", "laboutiqueresale.com",
   "shop.pinetti.it", "scatoladeltempo.com",
   "tumblr.com", "blogspot.com", "wordpress.com", "medium.com", "substack.com",
   "linktr.ee", "yelp.com", "tripadvisor.com", "linkedin.com", "apple.com",
@@ -225,8 +225,7 @@ engines = [
 offset_step = 10
 # Urutan prioritas: engine independen & beragam host duluan, varian regional menyusul
 order = [
-  "brave", "ddg_lite", "bing_global", "ddg_html", "mojeek", "ecosia",
-  "qwant_lite", "swisscows", "marginalia", "wiby", "yandex", "seznam",
+  "brave", "ddg_lite", "marginalia", "bing_global", "ddg_html",
 ]
 enabled = [
   "ddg_lite", "bing_global", "mojeek", "ecosia", "brave", "marginalia",
@@ -246,7 +245,7 @@ ddg_jp       = "https://html.duckduckgo.com/html/?q={q}&kl=jp-jp&s={offset}"
 ddg_kr       = "https://html.duckduckgo.com/html/?q={q}&kl=kr-kr&s={offset}"
 
 # --- Bing (Netral Global + Regional Multi-Bahasa) ---
-bing_global  = "https://www.bing.com/search?q={q}&first={offset1}"
+bing_global  = "https://www.bing.com/search?format=rss&q={q}&count=20&first={offset1}"
 bing_id      = "https://www.bing.com/search?q={q}&first={offset1}&cc=ID&setlang=id"
 bing_my      = "https://www.bing.com/search?q={q}&first={offset1}&cc=MY&setlang=ms"
 bing_ph      = "https://www.bing.com/search?q={q}&first={offset1}&cc=PH&setlang=en"

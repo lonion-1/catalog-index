@@ -55,21 +55,124 @@ browser_fallback_min_html_bytes = 1200
 enabled = true
 output_file = "queue.jsonl"
 minutes = 10
-engines = ["bing_images"]
-bing_url_template = "https://www.bing.com/images/async?q={q}&first={offset}&count={count}"
 pages_per_query = 2
 results_per_page = 35
-delay_seconds = 0.35
-query_delay_seconds = 1.5
+# Hit-and-run: tiap engine ambil 3 query per putaran; 3x gagal beruntun langsung pensiun
+max_queries_per_engine = 3
+max_consecutive_failures = 3
+max_consecutive_empty = 3
+max_host_consecutive_failures = 4
+allow_second_pass = true
+max_passes = 4
+query_delay_seconds = 1.2
+delay_seconds = 0.3
 thumb_timeout_seconds = 10
 query_timeout_seconds = 18
-max_body_bytes = 600000
+max_body_bytes = 800000
 max_thumbs_per_host = 4
 max_human_per_host = 2
 max_total_thumbs = 450
 max_hosts = 120
-max_consecutive_query_errors = 4
 max_consecutive_thumb_errors = 15
+use_obscura_fallback = true
+use_playwright_fallback = true
+obscura_max_uses = 20
+playwright_max_uses = 8
+order = ["bing_images"]
+# enabled_engines = ["bing_images"]  # opsional: batasi subset tertentu
+disabled = []
+
+# Deteksi 200 OK ambigu (ala SearXNG / soft-block / hasil kosong)
+soft_block_patterns = [
+  "engines are suspended", "suspended engines", "temporarily unavailable",
+  "too many requests", "rate limit", "access denied", "request blocked",
+  "please try again later", "blocked your request",
+]
+empty_patterns = [
+  "no results found", "no results were found", "did not match any",
+  "there are no results", "nothing found", "0 results",
+]
+skip_thumb_patterns = ["logo", "icon", "favicon", "sprite", "avatar", ".svg", "pixel", "blank."]
+skip_domains = [
+  "dreamstime.com", "istockphoto.com", "shutterstock.com", "alamy.com",
+  "123rf.com", "gettyimages.com", "stockcake.com", "vecteezy.com", "freepik.com",
+]
+skip_host_substrings = [
+  "dreamstime", "istockphoto", "shutterstock", "alamy", "123rf",
+  "gettyimages", "pinterest", "vinted.", "wikimedia", "unsplash", "pexels",
+]
+skip_url_substrings = [
+  "etsy.com/listing", "etsy.com/market", "etsy.com/search",
+  "/blogs/", "/blog/", "/magazine/", "/wiki/", "/news/",
+]
+flat_lay_keywords = ["flat lay", "flat-lay", "flatlay", "still life", "leather wallet"]
+queries = [
+  "vintage evening dress mannequin",
+  "vintage dress dress form boutique",
+  "designer consignment dress mannequin shop",
+  "ghost mannequin evening dress",
+  "modest luxury abaya flat lay boutique",
+  "leather wallet flat lay handmade boutique",
+]
+
+[image_queue.thresholds]
+min_thumb_dim = 48
+human_face = 0.60
+human_hand = 0.50
+human_person = 0.60
+human_skin_min = 0.0
+hand_strong = 0.70
+hand_skin_min = 0.25
+face_strong = 0.65
+face_skin_min = 0.08
+mannequin_person_min = 0.40
+soft_face_max = 0.25
+soft_hand_max = 0.30
+flat_lay_max_face = 0.35
+flat_lay_max_hand = 0.30
+flat_lay_max_person = 0.45
+weight_mannequin = 3
+weight_flatlay = 2
+weight_person = 1
+weight_human = 4
+
+[image_queue.engines.bing_images]
+enabled = true
+url = "https://www.bing.com/images/async?q={q}&first={offset}&count={count}"
+mode = "http_then_browser"
+strategy = "attr_json"
+attr_regex = '\bm="(\{[^"]+\})"'
+unescape = "html"
+field_page = "purl"
+field_thumb = "turl"
+field_image = "murl"
+field_title = "t"
+fallback_strategy = "regex_chunk"
+chunk_split = '&quot;purl&quot;:&quot;'
+results_per_page = 35
+min_items_for_ok = 1
+
+# --- Template kosong untuk menambah engine baru cukup lewat TOML ---
+# [image_queue.engines.contoh_searxng_json]
+# enabled = false
+# url = "https://instance-kamu.example/search?q={q}&categories=images&format=json&pageno={page1}"
+# mode = "http"
+# strategy = "json_path"
+# items_path = "results"
+# field_page = "url"
+# field_thumb = "thumbnail_src"
+# field_image = "img_src"
+# field_title = "title"
+# soft_block_json_key = "unresponsive_engines"
+# min_items_for_ok = 1
+#
+# [image_queue.engines.contoh_html]
+# enabled = false
+# url = "https://engine-baru.example/images?q={q}&p={page1}"
+# mode = "http_then_browser"
+# strategy = "dom_pairs"
+# unwrap_param = "uddg"
+# min_items_for_ok = 3
 
 # Domain & kata kunci tambahan khusus image search (otomatis digabung dengan [discovery])
 skip_domains = [

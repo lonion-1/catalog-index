@@ -185,6 +185,11 @@ def analyze(start):
     score += 2 if emails or igs else 0
     score += 2 if mannequin > 0 else 0
     score -= 3 if human > 2 else 0
+    # kalibrasi 31 Des: manekin terbaca person; hukum berat hanya face+hand+person tinggi
+    if detected["face"] > 0.6 and detected["hand"] > 0.5 and detected["person"] > 0.6:
+        score -= 6
+    elif max(detected["face"], detected["person"]) > 0.4:
+        score -= 2
     score += 1 if product_urls else 0
     return {
         "store": urlparse(start).netloc, "start_url": start, "pages": pages,

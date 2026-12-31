@@ -37,10 +37,109 @@ jobs:
           path: model_quantized.onnx
           key: tinylens-fhp-small-int8-v1
 
-      - name: Install dependensi
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Cache Obscura binary
+        uses: actions/cache@v4
+        with:
+          path: .local/obscura
+          key: obscura-linux-x86_64-v1
+
+      - name: Install dependensi Python
         run: |
           python3 -m pip install --upgrade pip -q
           pip install -q -r requirements.txt
+
+      - name: Install Playwright Chromium
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'run' }}
+        run: |
+          if [ "$INPUT_MODE" != "test" ]; then
+            python3 -m playwright install --with-deps chromium || python3 -m playwright install chromium || echo "::warning::Playwright Chromium gagal dipasang; lanjut tanpa fallback Playwright"
+          fi
+
+      - name: Install Obscura (Rust headless browser)
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'run' }}
+        run: |
+          if [ "$INPUT_MODE" = "test" ]; then exit 0; fi
+          if [ -x ".local/obscura/obscura" ]; then
+            echo "Obscura sudah tersedia dari cache."
+            exit 0
+          fi
+          python3 - <<'PYEOF' || echo "::warning::Obscura gagal dipasang; lanjut dengan HTTP + Playwright"
+          import json, os, shutil, stat, tarfile, urllib.request
+          dest = ".local/obscura"
+          os.makedirs(dest, exist_ok=True)
+          api_url = "https://api.github.com/repos/h4ckf0r0day/obscura/releases/latest"
+          chosen_url, chosen_name = None, ""
+          try:
+              req = urllib.request.Request(
+                  api_url,
+                  headers={"User-Agent": "CatalogIndex/1.0", "Accept": "application/vnd.github+json"},
+              )
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  rel = json.loads(r.read().decode("utf-8", errors="ignore"))
+              assets = [
+                  a for a in rel.get("assets", [])
+                  if a.get("name", "").endswith(".tar.gz")
+                  and "x86_64" in a["name"].lower()
+                  and "linux" in a["name"].lower()
+              ]
+              def rank(name):
+                  n = name.lower()
+                  if "webgl" in n: return 99
+                  if "no-render-stealth" in n: return 0
+                  if "stealth" in n: return 1
+                  if "no-render" in n: return 2
+                  return 3
+              assets.sort(key=lambda a: rank(a["name"]))
+              if assets and rank(assets[0]["name"]) < 99:
+                  chosen_url = assets[0]["browser_download_url"]
+                  chosen_name = assets[0]["name"]
+          except Exception as e:
+              print(f"::warning::Gagal membaca daftar rilis Obscura: {e}")
+
+          if not chosen_url:
+              chosen_url = "https://github.com/h4ckf0r0day/obscura/releases/latest/download/obscura-x86_64-linux.tar.gz"
+              chosen_name = "obscura-x86_64-linux.tar.gz"
+
+          tgz = "/tmp/obscura.tar.gz"
+          tmp_dir = "/tmp/obscura_extract"
+          try:
+              req = urllib.request.Request(chosen_url, headers={"User-Agent": "CatalogIndex/1.0"})
+              with urllib.request.urlopen(req, timeout=60) as resp, open(tgz, "wb") as f:
+                  shutil.copyfileobj(resp, f)
+              shutil.rmtree(tmp_dir, ignore_errors=True)
+              os.makedirs(tmp_dir, exist_ok=True)
+              with tarfile.open(tgz, "r:gz") as tf:
+                  try:
+                      tf.extractall(tmp_dir, filter="data")
+                  except TypeError:
+                      tf.extractall(tmp_dir)
+              found = 0
+              for root, _, files in os.walk(tmp_dir):
+                  for fn in files:
+                      if fn in ("obscura", "obscura-worker"):
+                          dst = os.path.join(dest, fn)
+                          shutil.copy2(os.path.join(root, fn), dst)
+                          os.chmod(dst, os.stat(dst).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                          found += 1
+              if found == 0:
+                  raise RuntimeError("Binary obscura tidak ditemukan dalam arsip")
+              variant = "stealth" if "stealth" in chosen_name.lower() else "standard"
+              with open(os.path.join(dest, "variant"), "w", encoding="utf-8") as f:
+                  f.write(variant + "\n")
+              print(f"Obscura terpasang: {chosen_name} (variant={variant}, bins={found})")
+          finally:
+              if os.path.exists(tgz):
+                  os.remove(tgz)
+              shutil.rmtree(tmp_dir, ignore_errors=True)
+          PYEOF
 
       - name: Pre-flight check
         env:
@@ -66,6 +165,7 @@ jobs:
           MAX_STORES: ${{ inputs.max_stores || '' }}
           DEDUP_SALT: ${{ secrets.DEDUP_SALT }}
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
+          OBSCURA_BIN: .local/obscura/obscura
         run: |
           echo "Memulai catalog-index (batas ${MINUTES} menit)..."
           set +e

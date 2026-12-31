@@ -201,7 +201,7 @@ jobs:
             git commit -q -m "index $(date -u +%FT%TZ)"
             PUSH_OK=0
             for i in 1 2 3; do
-              git pull --rebase --autostash -q || true
+              git pull --rebase --autostash -X union -q || git rebase --abort
               if git push -q; then
                 PUSH_OK=1
                 break

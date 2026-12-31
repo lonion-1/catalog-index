@@ -1,7 +1,7 @@
 [run]
 minutes = 210
 max_stores = 400
-delay_seconds = 2.0
+delay_seconds = 1.5
 timeout_seconds = 12
 robots_timeout_seconds = 6
 pages_per_query = 5
@@ -17,9 +17,9 @@ follow_product_sitemap = true
 seen_file = "state/seen.sha256"
 max_seen_entries = 50000
 seed_max_seconds = 480
-seed_budget_fraction = 0.25
+seed_budget_fraction = 0.20
 max_seed_follow_pages = 1
-engine_max_consecutive_blocks = 2
+engine_max_consecutive_blocks = 3
 engine_max_consecutive_captcha = 2
 engine_max_consecutive_errors = 3
 engine_max_consecutive_empty = 3
@@ -27,7 +27,49 @@ enable_snowball = true
 max_snowball_per_store = 6
 max_snowball_queue = 60
 progress_every_seconds = 60
-deadline_margin_seconds = 20
+deadline_margin_seconds = 25
+
+# Kebijakan robots.txt terpisah: engine sebagai jembatan URL boleh dilewati, klien/toko wajib patuh
+respect_robots_for_engines = false
+respect_robots_for_stores = true
+
+# Fallback browser berlapis: HTTP -> Obscura (Rust) -> Playwright (Chromium)
+use_obscura_fallback = true
+use_playwright_fallback = true
+obscura_bin = ".local/obscura/obscura"
+obscura_stealth = true
+obscura_timeout_seconds = 18
+obscura_wait_until = "domcontentloaded"
+obscura_wait_seconds = 2
+obscura_max_uses_per_run = 300
+playwright_timeout_seconds = 20
+playwright_wait_until = "domcontentloaded"
+playwright_settle_ms = 1200
+playwright_max_uses_per_run = 100
+browser_fallback_for_stores = true
+browser_fallback_min_html_bytes = 1200
+
+[http]
+user_agents = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.7; rv:135.0) Gecko/20100101 Firefox/135.0",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+]
+accept_languages = [
+  "en-US,en;q=0.9",
+  "en-GB,en;q=0.9,en-US;q=0.8",
+  "en-AU,en;q=0.9,en-US;q=0.8",
+  "en-SG,en;q=0.9,id;q=0.6",
+]
+viewports = [
+  { width = 1366, height = 768 },
+  { width = 1440, height = 900 },
+  { width = 1536, height = 864 },
+  { width = 1280, height = 800 },
+]
 
 [filter]
 min_price_majority = 150
@@ -82,6 +124,10 @@ captcha_patterns = [
   "please complete the security check",
   "automated requests",
   "smartcaptcha",
+  "checking your browser",
+  "just a moment...",
+  "anomaly-modal",
+  "challenge-platform",
 ]
 queries = [
   "vintage dress shop mannequin consignment boutique",
@@ -138,6 +184,14 @@ skip_domains = [
   "linktr.ee", "yelp.com", "tripadvisor.com", "linkedin.com", "apple.com",
   "play.google.com", "vimeo.com", "soundcloud.com", "spotify.com",
   "discord.com", "discord.gg", "t.me", "whatsapp.com",
+  # Domain mesin pencari & standar markup agar link SERP tidak dianggap toko
+  "duckduckgo.com", "brave.com", "yandex.com", "coccoc.com",
+  "yahoo.com", "yahoo.co.jp", "goo.ne.jp", "naver.com", "daum.net", "zum.com",
+  "mojeek.com", "aol.com", "ecosia.org", "qwant.com", "swisscows.com",
+  "marginalia.nu", "info.com", "gibiru.com", "wiby.me",
+  "seznam.cz", "onet.pl", "meta.ua", "mail.ru", "rambler.ru",
+  "baidu.com", "sogou.com", "so.com", "sm.cn",
+  "w3.org", "schema.org", "mozilla.org",
 ]
 
 [seeds]
@@ -157,7 +211,28 @@ seed_keywords = [
 seed_follow_keywords = [
   "links", "resources", "stockist", "directory", "partners", "friends", "guide",
 ]
+# Fallback lama (dipakai hanya jika [engines.templates] kosong)
 engines = [
+  "https://search.brave.com/search?q={q}&offset={p}",
+  "https://lite.duckduckgo.com/lite/?q={q}&s={p30}",
+  "https://www.bing.com/search?format=rss&q={q}&count=20&first={p20}",
+  "https://yandex.com/search/?text={q}&p={p}",
+]
+
+[engines]
+offset_step = 10
+# Urutan prioritas: engine independen & beragam host duluan, varian regional menyusul
+order = [
+  "marginalia", "mojeek", "wiby", "swisscows", "ecosia", "qwant_lite",
+  "ddg_html", "ddg_lite", "bing_global", "coccoc", "yahoo_sg", "aol",
+  "brave", "info_com", "gibiru", "seznam", "yandex", "onet_pl", "meta_ua",
+  "mail_ru", "rambler", "naver", "daum", "zum", "nate", "yahoo_jp", "goo_jp",
+  "yahoo_tw", "baidu", "sogou", "so360", "shenma", "sogou_weixin",
+  "ddg_sg", "ddg_id", "ddg_my", "ddg_ph", "ddg_th", "ddg_vn", "ddg_jp", "ddg_kr",
+  "bing_in", "bing_id", "bing_my", "bing_ph", "bing_th", "bing_vn", "bing_jp", "bing_kr", "bing_tw",
+]
+
+[engines.templates]
 # --- DuckDuckGo (Netral Global + Regional Multi-Bahasa) ---
 ddg_html     = "https://html.duckduckgo.com/html/?q={q}&s={offset}"
 ddg_lite     = "https://lite.duckduckgo.com/lite/?q={q}&s={offset}"
@@ -219,4 +294,3 @@ sogou        = "https://www.sogou.com/web?query={q}&page={page1}"
 sogou_weixin = "https://weixin.sogou.com/weixin?type=2&query={q}&page={page1}"
 so360        = "https://www.so.com/s?q={q}&pn={page1}"
 shenma       = "https://m.sm.cn/s?q={q}&page={page1}"
-]

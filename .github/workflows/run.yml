@@ -4,29 +4,69 @@ on:
     inputs:
       minutes:
         default: "210"
+      max_stores:
+        default: ""
       mode:
         default: "run"
   schedule:
     - cron: "0 18 * * *"
+
 permissions:
   contents: write
+
 concurrency:
   group: catalog-index
   cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 260
     steps:
       - uses: actions/checkout@v4
-      - name: running
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Cache model ONNX
+        uses: actions/cache@v4
+        with:
+          path: model_quantized.onnx
+          key: tinylens-fhp-small-int8-v1
+
+      - name: Install dependensi
+        run: |
+          python3 -m pip install --upgrade pip -q
+          pip install -q -r requirements.txt
+
+      - name: Pre-flight check
+        env:
+          INPUT_MODE: ${{ inputs.mode || 'run' }}
+        run: |
+          python3 -c "import tomllib; tomllib.load(open('config.toml', 'rb'))"
+          if [ "$INPUT_MODE" != "test" ]; then
+            test -s recipient.pem || { echo "::error::recipient.pem tidak ditemukan atau kosong"; exit 1; }
+            openssl x509 -in recipient.pem -noout || { echo "::error::recipient.pem bukan sertifikat X.509 PEM yang valid"; exit 1; }
+          fi
+
+      - name: Jalankan test detektor
+        if: ${{ inputs.mode == 'test' }}
+        env:
+          DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
+        run: python3 test_detect.py
+
+      - name: Jalankan crawler & enkripsi
+        if: ${{ inputs.mode != 'test' }}
         env:
           MINUTES: ${{ inputs.minutes || '210' }}
+          MAX_STORES: ${{ inputs.max_stores || '' }}
+          DEDUP_SALT: ${{ secrets.DEDUP_SALT }}
+          DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
         run: |
-          echo running
-          pip install -q onnxruntime pillow numpy
-          if [ "${{ inputs.mode }}" = "test" ]; then python3 test_detect.py; exit 0; fi
-          # Jalankan main.py tanpa menelan error, simpan stderr di luar repo
+          echo "Memulai catalog-index (batas ${MINUTES} menit)..."
           PY_STATUS=0
           python3 main.py 2> /tmp/catalog-index.err || PY_STATUS=$?
           if [ -s /tmp/catalog-index.err ]; then
@@ -34,17 +74,48 @@ jobs:
           fi
           rm -f /tmp/catalog-index.err
           if [ "$PY_STATUS" -ne 0 ]; then
-            echo "::error::main.py gagal dengan kode keluar $PY_STATUS"
+            echo "::error::main.py keluar dengan kode $PY_STATUS"
           fi
+
+          ENC_STATUS=0
           if [ -s out.jsonl ] && [ "$(wc -l < out.jsonl)" -gt 1 ]; then
             mkdir -p out
-            openssl cms -encrypt -binary -aes-256-cbc -in out.jsonl -out "out/out-$(date -u +%Y%m%d%H%M).cms" -outform DER recipient.pem
-            ls -t out/*.cms | tail -n +15 | xargs -r rm -f
+            OUT_CMS="out/out-$(date -u +%Y%m%d%H%M).cms"
+            if openssl cms -encrypt -binary -aes-256-cbc -in out.jsonl -out "$OUT_CMS" -outform DER recipient.pem && [ -s "$OUT_CMS" ]; then
+              ls -t out/*.cms | tail -n +15 | xargs -r rm -f
+              rm -f out.jsonl
+            else
+              ENC_STATUS=1
+              rm -f "$OUT_CMS"
+              echo "::error::Enkripsi OpenSSL CMS gagal; hasil mentah tidak dikomit"
+            fi
+          else
+            echo "::warning::out.jsonl kosong atau hanya berisi ringkasan"
+            rm -f out.jsonl
           fi
-          rm -f out.jsonl
+
           git config user.name "catalog-index"
           git config user.email "catalog-index@users.noreply.github.com"
-          git add -A out 2>/dev/null || true
-          git commit -q -m "index $(date -u +%FT%TZ)" || true
-          git push -q || true
+          mkdir -p out state
+          git add -A out state 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "index $(date -u +%FT%TZ)"
+            PUSH_OK=0
+            for i in 1 2 3; do
+              git pull --rebase --autostash -q || true
+              if git push -q; then
+                PUSH_OK=1
+                break
+              fi
+              sleep $((i * 3))
+            done
+            if [ "$PUSH_OK" -ne 1 ]; then
+              echo "::error::git push gagal setelah 3 percobaan"
+              exit 1
+            fi
+          fi
+
+          if [ "$ENC_STATUS" -ne 0 ]; then
+            exit "$ENC_STATUS"
+          fi
           exit "$PY_STATUS"

@@ -8,10 +8,10 @@ pages_per_query = 2
 max_body_bytes = 600000
 max_pages_per_store = 4
 max_queue_size = 12
-max_images_per_store = 8
+max_images_per_store = 4
 max_images_per_page = 4
 max_image_bytes = 2000000
-image_delay_seconds = 1.0
+image_delay_seconds = 0.3
 min_image_dim = 32
 follow_product_sitemap = true
 seen_file = "state/seen.sha256"
@@ -28,6 +28,8 @@ max_snowball_per_store = 6
 max_snowball_queue = 60
 progress_every_seconds = 60
 deadline_margin_seconds = 25
+early_stop_human_hits = 1
+store_max_seconds = 75
 
 # Kebijakan robots.txt terpisah: engine sebagai jembatan URL boleh dilewati, klien/toko wajib patuh
 respect_robots_for_engines = false
@@ -225,6 +227,9 @@ offset_step = 10
 order = [
   "brave", "ddg_lite", "bing_global", "ddg_html", "mojeek", "ecosia",
   "qwant_lite", "swisscows", "marginalia", "wiby", "yandex", "seznam",
+]
+enabled = [
+  "ddg_lite", "bing_global", "mojeek", "ecosia", "brave", "marginalia",
 ]
 
 [engines.templates]

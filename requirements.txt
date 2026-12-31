@@ -3,4 +3,3 @@ onnxruntime
 pillow
 numpy
 playwright
-obscura-python

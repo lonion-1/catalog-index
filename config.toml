@@ -16,6 +16,18 @@ min_image_dim = 32
 follow_product_sitemap = true
 seen_file = "state/seen.sha256"
 max_seen_entries = 50000
+seed_max_seconds = 480
+seed_budget_fraction = 0.25
+max_seed_follow_pages = 1
+engine_max_consecutive_blocks = 2
+engine_max_consecutive_captcha = 2
+engine_max_consecutive_errors = 3
+engine_max_consecutive_empty = 3
+enable_snowball = true
+max_snowball_per_store = 6
+max_snowball_queue = 60
+progress_every_seconds = 60
+deadline_margin_seconds = 20
 
 [filter]
 min_price_majority = 150
@@ -23,6 +35,7 @@ price_band_low = 200
 price_band_high = 700
 price_floor_usd = 5
 price_ceiling_usd = 100000
+snowball_min_score = 0
 ignore_email_substrings = [
   "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
   "postmaster@", "abuse@", "privacy@", "legal@", "sentry", "wixpress",
@@ -59,6 +72,17 @@ skip_host_substrings = [
   "gstatic", "cloudflare", "cdn.", "apps.", "api.", "shop.app",
   "duckduckgo", "brave.com", "yandex",
 ]
+captcha_patterns = [
+  "unusual traffic",
+  "verify you are human",
+  "are you a robot",
+  "attention required! | cloudflare",
+  "enable javascript to continue",
+  "cf-chl-bypass",
+  "please complete the security check",
+  "automated requests",
+  "smartcaptcha",
+]
 queries = [
   "vintage dress shop mannequin consignment boutique",
   "designer consignment dresses shop mannequin",
@@ -80,6 +104,26 @@ queries = [
   "designer vintage clothing shop dresses online",
   "second hand designer dresses shop boutique Europe",
   "vintage cocktail dress shop online boutique",
+  "ghost mannequin boutique dresses online store",
+  "flat lay vintage dress boutique shop",
+  "vintage couture consignment boutique online",
+  "archive designer dress boutique online shop",
+  "deadstock vintage dress shop boutique",
+  "silk evening gown consignment boutique",
+  "luxury modest fashion kaftan boutique online",
+  "independent dress atelier online boutique",
+  "best online vintage dress boutiques list",
+  "directory vintage clothing boutiques online",
+  "vintage dress shop Melbourne boutique online",
+  "vintage dress shop Sydney boutique online",
+  "vintage dress shop Toronto consignment boutique",
+  "vintage dress shop Milan boutique online",
+  "vintage dress shop Amsterdam boutique online",
+  "vintage dress shop Berlin boutique online",
+  "vintage dress shop Singapore boutique online",
+  "vintage dress shop Tokyo designer resale",
+  "consignment bridal gown boutique online shop",
+  "handcrafted leather bag boutique atelier online",
 ]
 skip_domains = [
   "bing.com", "microsoft.com", "google.com", "facebook.com", "instagram.com",
@@ -90,6 +134,10 @@ skip_domains = [
   "marlowandmae.com", "hearttroops.com", "frontierleather.com.au",
   "scarletdarkness.com", "loquefueboutique.com", "laboutiqueresale.com",
   "shop.pinetti.it", "scatoladeltempo.com",
+  "tumblr.com", "blogspot.com", "wordpress.com", "medium.com", "substack.com",
+  "linktr.ee", "yelp.com", "tripadvisor.com", "linkedin.com", "apple.com",
+  "play.google.com", "vimeo.com", "soundcloud.com", "spotify.com",
+  "discord.com", "discord.gg", "t.me", "whatsapp.com",
 ]
 
 [seeds]
@@ -105,6 +153,9 @@ stores = [
 ]
 seed_keywords = [
   "vintage", "dress", "boutique", "consignment", "clothing", "fashion",
+]
+seed_follow_keywords = [
+  "links", "resources", "stockist", "directory", "partners", "friends", "guide",
 ]
 engines = [
   "https://search.brave.com/search?q={q}&offset={p}",

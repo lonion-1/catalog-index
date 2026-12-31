@@ -3,19 +3,62 @@ minutes = 210
 max_stores = 400
 delay_seconds = 2.0
 timeout_seconds = 12
+robots_timeout_seconds = 6
 pages_per_query = 5
+max_body_bytes = 600000
 max_pages_per_store = 4
+max_queue_size = 12
 max_images_per_store = 8
+max_images_per_page = 4
 max_image_bytes = 2000000
 image_delay_seconds = 1.0
+min_image_dim = 32
+follow_product_sitemap = true
+seen_file = "state/seen.sha256"
+max_seen_entries = 50000
 
 [filter]
 min_price_majority = 150
 price_band_low = 200
 price_band_high = 700
-idr_to_usd_rate = 16000
+price_floor_usd = 5
+price_ceiling_usd = 100000
+ignore_email_substrings = [
+  "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
+  "postmaster@", "abuse@", "privacy@", "legal@", "sentry", "wixpress",
+  "example.com", "domain.com", "email.com", "yoursite", "placeholder",
+  "shopify.com", "squarespace.com", "cloudflare",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js",
+]
+skip_image_patterns = [
+  "logo", "icon", "favicon", "badge", "payment", "visa", "mastercard",
+  "paypal", "klarna", "afterpay", "amex", "sprite", "avatar", ".svg", ".gif",
+]
+contact_keywords = ["contact", "about", "inquiry", "wholesale", "studio", "reach"]
+catalog_keywords = ["dress", "collection", "shop", "catalog"]
+product_url_patterns = ["/products/", "/product/", "/listing/"]
+mannequin_keywords = ["mannequin", "dress form", "dress-form", "flat lay", "flat-lay", "ghost mannequin"]
+human_body_keywords = ["model wears", "on model", "model is wearing", "worn by"]
+human_alt_keywords = ["model wearing", "woman wearing", "worn by", "lookbook", "runway", "editorial"]
+
+[currency_rates]
+# Perkiraan statis unit mata uang per 1 USD (silakan sesuaikan berkala)
+USD = 1.0
+EUR = 0.92
+GBP = 0.79
+AUD = 1.54
+CAD = 1.39
+SGD = 1.35
+NZD = 1.68
+IDR = 16000.0
 
 [discovery]
+skip_seed_stores = true
+skip_host_substrings = [
+  "bing.", "microsoft", "shopify", "hcaptcha", "judge.me", "google",
+  "gstatic", "cloudflare", "cdn.", "apps.", "api.", "shop.app",
+  "duckduckgo", "brave.com", "yandex",
+]
 queries = [
   "vintage dress shop mannequin consignment boutique",
   "designer consignment dresses shop mannequin",

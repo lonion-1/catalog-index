@@ -13,11 +13,15 @@ class DOM(HTMLParser):
         if tag == "a" and a.get("href"):
             self._a = [urljoin(self.base, a["href"]), ""]
         elif tag == "img":
-            self.images.append({"src": urljoin(self.base, a.get("src", "")),
-                                "alt": a.get("alt", "")})
+            # Prioritaskan src asli; abaikan placeholder data URI agar jatuh ke data-src
+            raw_src = (a.get("src") or "").strip()
+            if not raw_src or raw_src.lower().startswith("data:"):
+                raw_src = (a.get("data-src") or "").strip()
+            self.images.append({"src": urljoin(self.base, raw_src) if raw_src else "",
+                                "alt": a.get("alt") or ""})
         elif tag == "meta" and a.get("property", "").startswith("og:"):
             self.meta[a["property"][3:]] = a.get("content", "")
-        elif tag == "script" and a.get("type") == "application/ld+json":
+        elif tag == "script" and (a.get("type") or "").strip().lower().startswith("application/ld+json"):
             self._script = ""
     def handle_data(self, d):
         if self._script is not None:

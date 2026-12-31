@@ -1,4 +1,5 @@
-"""Detektor manusia OSS Apache-2.0: tinylens face/hand/person ONNX int8."""
+"""Detektor manusia OSS Apache-2.0: tinylens face/hand/person ONNX int8.
+Plus tie-breaker ringan: rasio warna kulit di bbox face/hand, flag manekin."""
 import io, os, urllib.request
 
 SESS = None
@@ -15,11 +16,33 @@ def _sess():
         SESS = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     return SESS
 
-def detect(data, threshold=0.4):
-    """data: bytes gambar. Keluar dict label->skor maks."""
+def _skin_ratio(img, box):
+    """Rasio piksel mirip kulit (YCbCr) di bbox cx,cy,w,h relatif."""
+    import numpy as np
+    W, H = img.size
+    cx, cy, w, h = box
+    x0, x1 = max(0, int((cx - w / 2) * W)), min(W, int((cx + w / 2) * W))
+    y0, y1 = max(0, int((cy - h / 2) * H)), min(H, int((cy + h / 2) * H))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return 0.0
+    crop = np.asarray(img.crop((x0, y0, x1, y1)).convert("YCbCr"), np.float32)
+    y, cb, cr = crop[..., 0], crop[..., 1], crop[..., 2]
+    skin = (y > 80) & (cb > 77) & (cb < 127) & (cr > 133) & (cr < 173)
+    return round(float(skin.mean()), 3)
+
+def detect(data):
+    """data: bytes gambar. Keluar skor maks per label + skin ratio + flag manekin."""
     import numpy as np
     from PIL import Image
     img = Image.open(io.BytesIO(data)).convert("RGB")
     x = (np.asarray(img.resize((640, 640), Image.BILINEAR), np.float32) / 255).transpose(2, 0, 1)[None]
-    scores, _ = _sess().run(None, {"pixel_values": x})
-    return {LABELS[c]: round(float(scores[0, :, c].max()), 3) for c in range(3)}
+    scores, boxes = _sess().run(None, {"pixel_values": x})
+    out = {LABELS[c]: round(float(scores[0, :, c].max()), 3) for c in range(3)}
+    skin = 0.0
+    for c in (0, 1):  # face, hand
+        q = int(scores[0, :, c].argmax())
+        if scores[0, q, c] > 0.3:
+            skin = max(skin, _skin_ratio(img, boxes[0, q]))
+    out["skin_ratio"] = skin
+    out["mannequin_likely"] = bool(out["person"] > 0.8 and out["face"] < 0.2 and out["hand"] < 0.2)
+    return out

@@ -78,7 +78,7 @@ use_obscura_fallback = true
 use_playwright_fallback = true
 obscura_max_uses = 20
 playwright_max_uses = 8
-order = ["bing_images"]
+order = ["bing_images", "brave_images"]
 # enabled_engines = ["bing_images"]  # opsional: batasi subset tertentu
 disabled = []
 
@@ -149,6 +149,19 @@ field_image = "murl"
 field_title = "t"
 fallback_strategy = "regex_chunk"
 chunk_split = '&quot;purl&quot;:&quot;'
+results_per_page = 35
+min_items_for_ok = 1
+
+[image_queue.engines.brave_images]
+enabled = true
+url = "https://search.brave.com/images?q={q}&offset={page}"
+mode = "http_then_browser"
+strategy = "regex_chunk"
+chunk_split = 'title:"'
+chunk_page_regex = 'url:"(https?://[^"]+)"'
+chunk_thumb_regex = 'thumbnail:\{src:"([^"]+)"'
+chunk_image_regex = 'original:"([^"]+)"'
+chunk_title_regex = '^([^"]+)"'
 results_per_page = 35
 min_items_for_ok = 1
 

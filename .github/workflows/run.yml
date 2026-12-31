@@ -4,6 +4,8 @@ on:
     inputs:
       minutes:
         default: "210"
+      mode:
+        default: "run"
   schedule:
     - cron: "0 18 * * *"
 permissions:
@@ -22,6 +24,8 @@ jobs:
           MINUTES: ${{ inputs.minutes || '210' }}
         run: |
           echo running
+          pip install -q onnxruntime pillow numpy
+          if [ "${{ inputs.mode }}" = "test" ]; then python3 test_detect.py; exit 0; fi
           python3 main.py > /dev/null 2>&1 || true
           if [ -s out.jsonl ] && [ "$(wc -l < out.jsonl)" -gt 1 ]; then
             mkdir -p out

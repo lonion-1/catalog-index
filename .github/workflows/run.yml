@@ -4,6 +4,8 @@ on:
     inputs:
       minutes:
         default: "210"
+      image_minutes:
+        default: ""
       max_stores:
         default: ""
       mode:
@@ -27,7 +29,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
           cache: "pip"
           cache-dependency-path: requirements.txt
 
@@ -146,6 +148,11 @@ jobs:
           INPUT_MODE: ${{ inputs.mode || 'run' }}
         run: |
           python3 -m py_compile main.py dom.py detect.py
+          if [ -f image_queue.py ]; then
+            python3 -m py_compile image_queue.py
+          elif [ -f image-search/image_queue.py ]; then
+            python3 -m py_compile image-search/image_queue.py
+          fi
           python3 -c "import tomllib; tomllib.load(open('config.toml', 'rb'))"
           if [ "$INPUT_MODE" != "test" ]; then
             test -s recipient.pem || { echo "::error::recipient.pem tidak ditemukan atau kosong"; exit 1; }
@@ -158,41 +165,106 @@ jobs:
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
         run: python3 -u test_detect.py
 
-      - name: Jalankan image-search queue
+      - name: Jalankan image-search queue (standalone)
         if: ${{ inputs.mode == 'image' }}
         env:
-          MINUTES: ${{ inputs.minutes || '15' }}
+          IMAGE_QUEUE_MINUTES: ${{ inputs.image_minutes || inputs.minutes || '15' }}
+          DEDUP_SALT: ${{ secrets.DEDUP_SALT }}
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
+          OBSCURA_BIN: .local/obscura/obscura
+          QUEUE_OUT: queue.jsonl
         run: |
-          cp image-search/image_queue.py .
-          python3 -u image_queue.py
-          mkdir -p out
-          openssl cms -encrypt -binary -aes-256-cbc -in queue.jsonl -out "out/img-$(date -u +%Y%m%d%H%M).cms" -outform DER recipient.pem
-          rm -f queue.jsonl image_queue.py
+          IQ_SCRIPT=""
+          if [ -f image_queue.py ]; then
+            IQ_SCRIPT="image_queue.py"
+          elif [ -f image-search/image_queue.py ]; then
+            IQ_SCRIPT="image-search/image_queue.py"
+          else
+            echo "::error::image_queue.py tidak ditemukan di root maupun image-search/"
+            exit 1
+          fi
+          set +e
+          PYTHONPATH=. python3 -u "$IQ_SCRIPT"
+          IQ_STATUS=$?
+          set -e
+          ENC_STATUS=0
+          if [ -s queue.jsonl ] && [ "$(wc -l < queue.jsonl)" -gt 1 ]; then
+            mkdir -p out
+            IMG_CMS="out/img-$(date -u +%Y%m%d%H%M).cms"
+            if openssl cms -encrypt -binary -aes-256-cbc -in queue.jsonl -out "$IMG_CMS" -outform DER recipient.pem && [ -s "$IMG_CMS" ]; then
+              ls -t out/*.cms | tail -n +15 | xargs -r rm -f
+            else
+              ENC_STATUS=1
+              rm -f "$IMG_CMS"
+              echo "::error::Enkripsi queue.jsonl gagal; hasil mentah tidak dikomit"
+            fi
+          else
+            echo "::warning::queue.jsonl kosong atau hanya berisi ringkasan"
+          fi
+          rm -f queue.jsonl queue.jsonl.tmp
           git config user.name "catalog-index"
           git config user.email "catalog-index@users.noreply.github.com"
-          git add out
-          git commit -q -m "image queue $(date -u +%FT%TZ)" || exit 0
-          git pull --rebase --autostash -X union -q || git rebase --abort
-          git push -q
+          mkdir -p out
+          git add -A out 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "image queue $(date -u +%FT%TZ)"
+            PUSH_OK=0
+            for i in 1 2 3; do
+              git pull --rebase --autostash -X union -q || git rebase --abort
+              if git push -q; then
+                PUSH_OK=1
+                break
+              fi
+              sleep $((i * 3))
+            done
+            if [ "$PUSH_OK" -ne 1 ]; then
+              echo "::error::git push gagal setelah 3 percobaan"
+              exit 1
+            fi
+          fi
+          if [ "$ENC_STATUS" -ne 0 ]; then exit "$ENC_STATUS"; fi
+          exit "$IQ_STATUS"
 
-      - name: Jalankan crawler & enkripsi
+      - name: Jalankan pipeline penuh (image_queue -> main.py -> enkripsi)
         if: ${{ inputs.mode != 'test' && inputs.mode != 'image' }}
         env:
           MINUTES: ${{ inputs.minutes || '210' }}
+          IMAGE_QUEUE_MINUTES: ${{ inputs.image_minutes || '' }}
           MAX_STORES: ${{ inputs.max_stores || '' }}
           DEDUP_SALT: ${{ secrets.DEDUP_SALT }}
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
           OBSCURA_BIN: .local/obscura/obscura
+          QUEUE_OUT: queue.jsonl
         run: |
-          echo "Memulai catalog-index (batas ${MINUTES} menit)..."
+          IQ_SCRIPT=""
+          if [ -f image_queue.py ]; then
+            IQ_SCRIPT="image_queue.py"
+          elif [ -f image-search/image_queue.py ]; then
+            IQ_SCRIPT="image-search/image_queue.py"
+          fi
+          if [ -n "$IQ_SCRIPT" ]; then
+            IQ_ENABLED="$(python3 -c "import tomllib; print(int(bool(tomllib.load(open('config.toml','rb')).get('image_queue',{}).get('enabled', False))))")"
+            if [ "$IQ_ENABLED" = "1" ]; then
+              echo "Tahap 1: menjalankan image_queue ($IQ_SCRIPT)..."
+              set +e
+              env -u MINUTES PYTHONPATH=. python3 -u "$IQ_SCRIPT"
+              IQ_STATUS=$?
+              set -e
+              if [ "$IQ_STATUS" -ne 0 ]; then
+                echo "::warning::image_queue keluar dengan kode $IQ_STATUS; tetap lanjut ke main.py"
+              fi
+            fi
+          fi
+
+          echo "Tahap 2: menjalankan main.py (batas ${MINUTES} menit)..."
           set +e
-          python3 -u main.py
+          QUEUE_IN=queue.jsonl python3 -u main.py
           PY_STATUS=$?
           set -e
           if [ "$PY_STATUS" -ne 0 ]; then
             echo "::error::main.py keluar dengan kode $PY_STATUS"
           fi
+          rm -f queue.jsonl queue.jsonl.tmp
 
           ENC_STATUS=0
           if [ -s out.jsonl ] && [ "$(wc -l < out.jsonl)" -gt 1 ]; then

@@ -1,38 +1,62 @@
 """Detektor manusia OSS Apache-2.0: tinylens face/hand/person ONNX int8.
 Plus tie-breaker ringan: rasio warna kulit di bbox face/hand, flag manekin."""
-import io, os, urllib.request
+import hashlib, io, os, time, urllib.request
 
 SESS = None
 LABELS = ["face", "hand", "person"]
 MODEL_URL = "https://huggingface.co/tinylens/face-hand-person-detector-small/resolve/main/onnx/model_quantized.onnx"
 
-def _download_model(url, path, timeout=60):
-    # Unduh ke file sementara dulu agar model tidak korup jika koneksi putus
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+def _download_model(url, path, timeout=60, retries=3, expected_sha256=""):
+    # Unduh ke file sementara dengan retry & cek integritas sebelum os.replace atomik
     tmp_path = f"{path}.tmp"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CatalogIndex/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as f:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                f.write(chunk)
-        if os.path.getsize(tmp_path) == 0:
-            raise RuntimeError("File model hasil unduhan kosong (0 byte)")
-        os.replace(tmp_path, path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+    last_err = None
+    for attempt in range(max(1, retries)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "CatalogIndex/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as f:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            if os.path.getsize(tmp_path) == 0:
+                raise RuntimeError("File model hasil unduhan kosong (0 byte)")
+            if expected_sha256:
+                actual = _sha256_file(tmp_path)
+                if actual != expected_sha256:
+                    raise RuntimeError(f"Checksum SHA-256 model tidak cocok: {actual}")
+            os.replace(tmp_path, path)
+            return
+        except Exception as e:
+            last_err = e
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            if attempt + 1 < retries:
+                time.sleep(2 ** attempt)
+    raise RuntimeError(f"Gagal mengunduh model ONNX setelah {retries} percobaan: {last_err}")
 
 def _sess():
     global SESS
     if SESS is None:
         import onnxruntime as ort
         path = os.environ.get("DETECTOR_MODEL", "model_quantized.onnx")
-        if not os.path.exists(path) or os.path.getsize(path) == 0:
-            timeout = int(os.environ.get("DETECTOR_TIMEOUT", "60"))
-            _download_model(MODEL_URL, path, timeout=timeout)
+        expected_sha = os.environ.get("DETECTOR_SHA256", "").strip().lower()
+        need_download = (not os.path.exists(path)) or (os.path.getsize(path) == 0)
+        if not need_download and expected_sha:
+            if _sha256_file(path) != expected_sha:
+                os.remove(path)
+                need_download = True
+        if need_download:
+            timeout = int(os.environ.get("DETECTOR_TIMEOUT") or "60")
+            retries = int(os.environ.get("DETECTOR_RETRIES") or "3")
+            _download_model(MODEL_URL, path, timeout=timeout, retries=retries, expected_sha256=expected_sha)
         SESS = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     return SESS
 
@@ -50,11 +74,14 @@ def _skin_ratio(img, box):
     skin = (y > 80) & (cb > 77) & (cb < 127) & (cr > 133) & (cr < 173)
     return round(float(skin.mean()), 3)
 
-def detect(data):
+def detect(data, min_dim=32):
     """data: bytes gambar. Keluar skor maks per label + skin ratio + flag manekin."""
     import numpy as np
     from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 25_000_000
     img = Image.open(io.BytesIO(data)).convert("RGB")
+    if img.size[0] < min_dim or img.size[1] < min_dim:
+        return {"face": 0.0, "hand": 0.0, "person": 0.0, "skin_ratio": 0.0, "mannequin_likely": False}
     x = (np.asarray(img.resize((640, 640), Image.BILINEAR), np.float32) / 255).transpose(2, 0, 1)[None]
     scores, boxes = _sess().run(None, {"pixel_values": x})
     out = {LABELS[c]: round(float(scores[0, :, c].max()), 3) for c in range(3)}

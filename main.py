@@ -7,16 +7,18 @@ from dom import parse, products_from_jsonld, sitemap_urls
 from detect import detect
 
 UA = "CatalogIndex/1.0 (polite catalog indexer)"
-CFG = tomllib.load(open(os.environ.get("CONFIG", "config.toml"), "rb"))
+with open(os.environ.get("CONFIG", "config.toml"), "rb") as _cfg_file:
+    CFG = tomllib.load(_cfg_file)
 RUN, FILT, DISC = CFG["run"], CFG["filter"], CFG["discovery"]
 DEADLINE = time.time() + int(os.environ.get("MINUTES", RUN["minutes"])) * 60
 MAX_STORES = int(os.environ.get("MAX_STORES", RUN["max_stores"]))
 OUT = open(os.environ.get("OUT", "out.jsonl"), "a", encoding="utf-8")
 _robots = {}
 
-def fetch(url):
-    if time.time() > DEADLINE:
-        return None, ""
+STATS = {"discovered": 0, "analyzed": 0, "fetch_ok": 0, "fetch_blocked": 0}
+
+def _allowed(url):
+    # Cek izin robots.txt per host dengan cache agar hemat request
     host = urlparse(url).netloc
     if host not in _robots:
         rp = urllib.robotparser.RobotFileParser()
@@ -26,16 +28,45 @@ def fetch(url):
         _robots[host] = rp
     rp = _robots[host]
     if rp is not None and not rp.can_fetch(UA, url):
+        STATS["fetch_blocked"] += 1
+        return False
+    return True
+
+def fetch(url):
+    if time.time() > DEADLINE:
+        return None, ""
+    if not _allowed(url):
         return None, "robots"
     time.sleep(RUN["delay_seconds"])
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en"})
     try:
         with urllib.request.urlopen(req, timeout=RUN["timeout_seconds"]) as r:
+            STATS["fetch_ok"] += 1
             if "html" not in r.headers.get("Content-Type", "html"):
                 return r.status, ""
             return r.status, r.read(600_000).decode(errors="ignore")
     except Exception as e:
-        return getattr(e, "code", None), type(e).__name__
+        code = getattr(e, "code", None)
+        if code in (403, 429):
+            STATS["fetch_blocked"] += 1
+        return code, type(e).__name__
+
+def fetch_image(url):
+    # Unduh gambar dengan mematuhi batas waktu, robots.txt, delay, dan timeout config
+    if time.time() > DEADLINE:
+        return None
+    if not _allowed(url):
+        return None
+    time.sleep(RUN["image_delay_seconds"])
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=RUN["timeout_seconds"]) as r:
+            STATS["fetch_ok"] += 1
+            return r.read(RUN["max_image_bytes"])
+    except Exception as e:
+        if getattr(e, "code", None) in (403, 429):
+            STATS["fetch_blocked"] += 1
+        return None
 
 def links(base, body):
     out = []
@@ -45,9 +76,8 @@ def links(base, body):
             out.append(u.split("#")[0])
     return out
 
-STATS = {"discovered": 0, "analyzed": 0, "fetch_ok": 0, "fetch_blocked": 0}
-
 def seed_links():
+    keywords = tuple(k.lower() for k in CFG["seeds"]["seed_keywords"])
     for seed in CFG.get("seeds", {}).get("stores", []):
         status, body = fetch(seed)
         if status != 200 or not body:
@@ -56,7 +86,7 @@ def seed_links():
             u, ctx = link["url"], (link["text"] + " " + link["url"]).lower()
             host = urlparse(u).netloc.lower().removeprefix("www.")
             if host and host != urlparse(seed).netloc.lower().removeprefix("www.") and \
-               any(k in ctx for k in ("vintage", "dress", "boutique", "consignment", "clothing", "fashion")):
+               any(k in ctx for k in keywords):
                 yield u
 
 def discover():
@@ -100,7 +130,7 @@ def analyze(start):
     detected = {"face": 0, "hand": 0, "person": 0, "skin_ratio": 0, "mannequin_likely": False}
     img_checked = 0
     catalog_urls, product_urls = [], []
-    while queue and len(pages) < 4 and time.time() <= DEADLINE:
+    while queue and len(pages) < RUN["max_pages_per_store"] and time.time() <= DEADLINE:
         url = queue.pop(0)
         if url in visited:
             continue
@@ -111,14 +141,15 @@ def analyze(start):
         pages.append(url)
         dom = parse(url, body)
         if len(pages) == 1:
-            for im in dom.images[:8]:
+            for im in dom.images[:RUN["max_images_per_store"]]:
                 src = im["src"]
-                if not src.startswith("http") or src.endswith((".svg", ".gif")):
+                if not src.startswith("http") or src.lower().endswith((".svg", ".gif")):
                     continue
                 try:
-                    req = urllib.request.Request(src, headers={"User-Agent": UA})
-                    with urllib.request.urlopen(req, timeout=15) as r:
-                        d = detect(r.read(2_000_000))
+                    data = fetch_image(src)
+                    if not data:
+                        continue
+                    d = detect(data)
                     img_checked += 1
                     for k in ("face", "hand", "person", "skin_ratio"):
                         detected[k] = max(detected[k], d[k])
@@ -137,7 +168,7 @@ def analyze(start):
             v = m.group(1) or m.group(2)
             try:
                 n = float(v.replace(",", "").replace(".", "") if m.group(2) else v.replace(",", ""))
-                prices.append(round(n / 16000, 2) if m.group(2) else n)
+                prices.append(round(n / FILT["idr_to_usd_rate"], 2) if m.group(2) else n)
             except ValueError:
                 pass
         emails.update(e.lower() for e in EMAIL.findall(text)
@@ -211,17 +242,20 @@ def analyze(start):
 
 def main():
     n = 0
-    for start in discover():
-        if n >= MAX_STORES or time.time() > DEADLINE:
-            break
-        row = analyze(start)
-        if row:
-            OUT.write(json.dumps(row, ensure_ascii=False) + "\n"); OUT.flush()
-            n += 1
-    STATS["analyzed"] = n
-    print(json.dumps({"stats": STATS}), flush=True)
-    OUT.write(json.dumps({"summary": True, "stores": n, "stats": STATS, "ts": int(time.time())}) + "\n")
-    OUT.close()
+    try:
+        for start in discover():
+            if n >= MAX_STORES or time.time() > DEADLINE:
+                break
+            row = analyze(start)
+            if row:
+                OUT.write(json.dumps(row, ensure_ascii=False) + "\n"); OUT.flush()
+                n += 1
+    finally:
+        # Pastikan ringkasan & file output tetap tertutup rapi walau ada exception
+        STATS["analyzed"] = n
+        print(json.dumps({"stats": STATS}), flush=True)
+        OUT.write(json.dumps({"summary": True, "stores": n, "stats": STATS, "ts": int(time.time())}) + "\n")
+        OUT.close()
 
 if __name__ == "__main__":
     main()

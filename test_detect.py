@@ -24,12 +24,13 @@ def check(host):
         return {"store": host, "error": type(e).__name__}
     imgs = [i["src"] for i in parse(f"https://{host}/", body).images
             if i["src"].startswith("http") and not i["src"].endswith((".svg", ".gif"))][:8]
-    best = {"face": 0, "hand": 0, "person": 0}
+    best = {"face": 0, "hand": 0, "person": 0, "skin_ratio": 0, "mannequin_likely": False}
     n = 0
     for src in imgs:
         try:
             d = detect(get(src)); n += 1
-            for k in best: best[k] = max(best[k], d[k])
+            for k in ("face","hand","person","skin_ratio"): best[k] = max(best[k], d[k])
+            best["mannequin_likely"] = best["mannequin_likely"] or d["mannequin_likely"]
         except Exception:
             pass
         time.sleep(0.5)

@@ -26,7 +26,16 @@ jobs:
           echo running
           pip install -q onnxruntime pillow numpy
           if [ "${{ inputs.mode }}" = "test" ]; then python3 test_detect.py; exit 0; fi
-          python3 main.py > /dev/null 2>&1 || true
+          # Jalankan main.py tanpa menelan error, simpan stderr di luar repo
+          PY_STATUS=0
+          python3 main.py 2> /tmp/catalog-index.err || PY_STATUS=$?
+          if [ -s /tmp/catalog-index.err ]; then
+            cat /tmp/catalog-index.err >&2
+          fi
+          rm -f /tmp/catalog-index.err
+          if [ "$PY_STATUS" -ne 0 ]; then
+            echo "::error::main.py gagal dengan kode keluar $PY_STATUS"
+          fi
           if [ -s out.jsonl ] && [ "$(wc -l < out.jsonl)" -gt 1 ]; then
             mkdir -p out
             openssl cms -encrypt -binary -aes-256-cbc -in out.jsonl -out "out/out-$(date -u +%Y%m%d%H%M).cms" -outform DER recipient.pem
@@ -38,3 +47,4 @@ jobs:
           git add -A out 2>/dev/null || true
           git commit -q -m "index $(date -u +%FT%TZ)" || true
           git push -q || true
+          exit "$PY_STATUS"

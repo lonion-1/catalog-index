@@ -12,13 +12,14 @@ def bing_images(query, count=35):
     url = "https://www.bing.com/images/async?q=" + urllib.parse.quote(query) + f"&count={count}first=0&count={count}"
     body = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20).read().decode("utf8", "ignore")
     out = []
-    for m in re.finditer(r'\{&quot;murl&quot;:&quot;(.*?)&quot;.*?&quot;turl&quot;:&quot;(.*?)&quot;.*?&quot;purl&quot;:&quot;(.*?)&quot;.*?&quot;t&quot;:&quot;(.*?)&quot;', body):
-        out.append({"image_url": html.unescape(m.group(1)), "thumb_url": html.unescape(m.group(2)),
-                    "source_page_url": html.unescape(m.group(3)), "title": html.unescape(m.group(4))[:160]})
-    if not out:  # varian JSON polos
-        for m in re.finditer(r'"murl":"(.*?)".*?"turl":"(.*?)".*?"purl":"(.*?)".*?"t":"(.*?)"', body):
-            out.append({"image_url": m.group(1), "thumb_url": m.group(2),
-                        "source_page_url": m.group(3), "title": m.group(4)[:160]})
+    for chunk in body.split("&quot;purl&quot;:&quot;")[1:]:
+        def f(key, c=chunk):
+            m = re.search(r'&quot;' + key + r'&quot;:&quot;(.*?)&quot;', c)
+            return html.unescape(m.group(1)) if m else ""
+        purl = html.unescape(chunk.split("&quot;")[0])
+        if f("murl") and f("turl"):
+            out.append({"image_url": f("murl"), "thumb_url": f("turl"),
+                        "source_page_url": purl, "title": f("t")[:160]})
     return out
 
 def label(d):

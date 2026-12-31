@@ -4,7 +4,7 @@ max_stores = 400
 delay_seconds = 1.5
 timeout_seconds = 12
 robots_timeout_seconds = 6
-pages_per_query = 5
+pages_per_query = 2
 max_body_bytes = 600000
 max_pages_per_store = 4
 max_queue_size = 12
@@ -16,8 +16,8 @@ min_image_dim = 32
 follow_product_sitemap = true
 seen_file = "state/seen.sha256"
 max_seen_entries = 50000
-seed_max_seconds = 480
-seed_budget_fraction = 0.20
+seed_max_seconds = 240
+seed_budget_fraction = 0.10
 max_seed_follow_pages = 1
 engine_max_consecutive_blocks = 3
 engine_max_consecutive_captcha = 2
@@ -41,11 +41,11 @@ obscura_stealth = true
 obscura_timeout_seconds = 18
 obscura_wait_until = "domcontentloaded"
 obscura_wait_seconds = 2
-obscura_max_uses_per_run = 300
+obscura_max_uses_per_run = 60
 playwright_timeout_seconds = 20
 playwright_wait_until = "domcontentloaded"
 playwright_settle_ms = 1200
-playwright_max_uses_per_run = 100
+playwright_max_uses_per_run = 20
 browser_fallback_for_stores = true
 browser_fallback_min_html_bytes = 1200
 
@@ -223,13 +223,8 @@ engines = [
 offset_step = 10
 # Urutan prioritas: engine independen & beragam host duluan, varian regional menyusul
 order = [
-  "marginalia", "mojeek", "wiby", "swisscows", "ecosia", "qwant_lite",
-  "ddg_html", "ddg_lite", "bing_global", "coccoc", "yahoo_sg", "aol",
-  "brave", "info_com", "gibiru", "seznam", "yandex", "onet_pl", "meta_ua",
-  "mail_ru", "rambler", "naver", "daum", "zum", "nate", "yahoo_jp", "goo_jp",
-  "yahoo_tw", "baidu", "sogou", "so360", "shenma", "sogou_weixin",
-  "ddg_sg", "ddg_id", "ddg_my", "ddg_ph", "ddg_th", "ddg_vn", "ddg_jp", "ddg_kr",
-  "bing_in", "bing_id", "bing_my", "bing_ph", "bing_th", "bing_vn", "bing_jp", "bing_kr", "bing_tw",
+  "brave", "ddg_lite", "bing_global", "ddg_html", "mojeek", "ecosia",
+  "qwant_lite", "swisscows", "marginalia", "wiby", "yandex", "seznam",
 ]
 
 [engines.templates]

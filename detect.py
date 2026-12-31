@@ -1,6 +1,6 @@
 """Detektor manusia OSS Apache-2.0: tinylens face/hand/person ONNX int8.
 Plus tie-breaker ringan: rasio warna kulit di bbox face/hand, flag manekin."""
-import hashlib, io, os, time, urllib.request
+import hashlib, io, os, sys, time, urllib.request
 
 SESS = None
 LABELS = ["face", "hand", "person"]
@@ -14,33 +14,41 @@ def _sha256_file(path):
     return h.hexdigest().lower()
 
 def _download_model(url, path, timeout=60, retries=3, expected_sha256=""):
-    # Unduh ke file sementara dengan retry & cek integritas sebelum os.replace atomik
+    # Unduh ke file sementara dengan batas wall-clock, retry, & cek integritas atomik
     tmp_path = f"{path}.tmp"
     last_err = None
-    for attempt in range(max(1, retries)):
+    total_retries = max(1, retries)
+    for attempt in range(total_retries):
         try:
+            print(f"[detect] mengunduh model ONNX (percobaan {attempt + 1}/{total_retries})...", file=sys.stderr, flush=True)
+            dl_deadline = time.monotonic() + timeout
             req = urllib.request.Request(url, headers={"User-Agent": "CatalogIndex/1.0"})
             with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp_path, "wb") as f:
                 while True:
+                    if time.monotonic() > dl_deadline:
+                        raise TimeoutError(f"Unduhan model melebihi batas {timeout}s")
                     chunk = resp.read(65536)
                     if not chunk:
                         break
                     f.write(chunk)
-            if os.path.getsize(tmp_path) == 0:
+            size_bytes = os.path.getsize(tmp_path)
+            if size_bytes == 0:
                 raise RuntimeError("File model hasil unduhan kosong (0 byte)")
             if expected_sha256:
                 actual = _sha256_file(tmp_path)
                 if actual != expected_sha256:
                     raise RuntimeError(f"Checksum SHA-256 model tidak cocok: {actual}")
             os.replace(tmp_path, path)
+            print(f"[detect] model ONNX siap ({size_bytes / 1_048_576:.2f} MB)", file=sys.stderr, flush=True)
             return
         except Exception as e:
             last_err = e
+            print(f"[detect] gagal percobaan {attempt + 1}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
-            if attempt + 1 < retries:
+            if attempt + 1 < total_retries:
                 time.sleep(2 ** attempt)
-    raise RuntimeError(f"Gagal mengunduh model ONNX setelah {retries} percobaan: {last_err}")
+    raise RuntimeError(f"Gagal mengunduh model ONNX setelah {total_retries} percobaan: {last_err}")
 
 def _sess():
     global SESS

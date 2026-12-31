@@ -108,7 +108,7 @@ def analyze(start):
         pages.append(url)
         dom = parse(url, body)
         alt = " ".join(i["alt"].lower() for i in dom.images)
-        human_signals += sum(alt.count(k) for k in
+        human += sum(alt.count(k) for k in
             ("model wearing", "woman wearing", "worn by", "lookbook", "runway", "editorial"))
         text = " ".join(dom.text)
         for p in products_from_jsonld(dom.jsonld):

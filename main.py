@@ -97,7 +97,7 @@ def analyze(start):
     pages, queue, visited = [], [start], set()
     prices, emails, igs = [], set(), set()
     mannequin = human = 0
-    detected = {"face": 0, "hand": 0, "person": 0}
+    detected = {"face": 0, "hand": 0, "person": 0, "skin_ratio": 0, "mannequin_likely": False}
     img_checked = 0
     catalog_urls, product_urls = [], []
     while queue and len(pages) < 4 and time.time() <= DEADLINE:
@@ -120,7 +120,9 @@ def analyze(start):
                     with urllib.request.urlopen(req, timeout=15) as r:
                         d = detect(r.read(2_000_000))
                     img_checked += 1
-                    for k in detected: detected[k] = max(detected[k], d[k])
+                    for k in ("face", "hand", "person", "skin_ratio"):
+                        detected[k] = max(detected[k], d[k])
+                    detected["mannequin_likely"] = detected["mannequin_likely"] or d["mannequin_likely"]
                 except Exception:
                     pass
         alt = " ".join(i["alt"].lower() for i in dom.images)
@@ -186,7 +188,9 @@ def analyze(start):
     score += 2 if mannequin > 0 else 0
     score -= 3 if human > 2 else 0
     # kalibrasi 31 Des: manekin terbaca person; hukum berat hanya face+hand+person tinggi
-    if detected["face"] > 0.6 and detected["hand"] > 0.5 and detected["person"] > 0.6:
+    if detected["mannequin_likely"]:
+        pass  # person tinggi tanpa face/hand = manekin, jangan dihukum
+    elif detected["face"] > 0.6 and detected["hand"] > 0.5 and detected["person"] > 0.6 and detected["skin_ratio"] > 0.05:
         score -= 6
     elif max(detected["face"], detected["person"]) > 0.4:
         score -= 2

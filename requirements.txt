@@ -1,0 +1,6 @@
+# Dependensi eksternal khusus detektor visual (detect.py).
+# main.py dan dom.py tetap murni stdlib Python.
+# Untuk lock versi absolut setelah tes berjalan, jalankan: pip freeze > requirements.lock
+onnxruntime
+pillow
+numpy

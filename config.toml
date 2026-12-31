@@ -165,59 +165,6 @@ min_items_for_ok = 1
 # field_title = "title"
 # soft_block_json_key = "unresponsive_engines"
 # min_items_for_ok = 1
-#
-# [image_queue.engines.contoh_html]
-# enabled = false
-# url = "https://engine-baru.example/images?q={q}&p={page1}"
-# mode = "http_then_browser"
-# strategy = "dom_pairs"
-# unwrap_param = "uddg"
-# min_items_for_ok = 3
-
-# Domain & kata kunci tambahan khusus image search (otomatis digabung dengan [discovery])
-skip_domains = [
-  "dreamstime.com", "istockphoto.com", "shutterstock.com", "alamy.com",
-  "123rf.com", "gettyimages.com", "stockcake.com", "vecteezy.com", "freepik.com",
-]
-skip_host_substrings = [
-  "dreamstime", "istockphoto", "shutterstock", "alamy", "123rf",
-  "gettyimages", "pinterest", "vinted.", "wikimedia", "unsplash", "pexels",
-]
-# Cek URL penuh agar etsy.com/listing terblokir tapi etsy.com/shop tetap lolos
-skip_url_substrings = [
-  "etsy.com/listing", "etsy.com/market", "etsy.com/search",
-  "/blogs/", "/blog/", "/magazine/", "/wiki/", "/news/",
-]
-flat_lay_keywords = ["flat lay", "flat-lay", "flatlay", "still life", "leather wallet"]
-queries = [
-  "vintage evening dress mannequin",
-  "vintage dress dress form boutique",
-  "designer consignment dress mannequin shop",
-  "ghost mannequin evening dress",
-  "modest luxury abaya flat lay boutique",
-  "leather wallet flat lay handmade boutique",
-]
-
-[image_queue.thresholds]
-min_thumb_dim = 48
-human_face = 0.60
-human_hand = 0.50
-human_person = 0.60
-human_skin_min = 0.0
-hand_strong = 0.70
-hand_skin_min = 0.25
-face_strong = 0.65
-face_skin_min = 0.08
-mannequin_person_min = 0.40
-soft_face_max = 0.25
-soft_hand_max = 0.30
-flat_lay_max_face = 0.35
-flat_lay_max_hand = 0.30
-flat_lay_max_person = 0.45
-weight_mannequin = 3
-weight_flatlay = 2
-weight_person = 1
-weight_human = 4
 
 [http]
 user_agents = [
@@ -328,8 +275,6 @@ queries = [
   "silk evening gown consignment boutique",
   "luxury modest fashion kaftan boutique online",
   "independent dress atelier online boutique",
-  "best online vintage dress boutiques list",
-  "directory vintage clothing boutiques online",
   "vintage dress shop Melbourne boutique online",
   "vintage dress shop Sydney boutique online",
   "vintage dress shop Toronto consignment boutique",
@@ -353,7 +298,7 @@ skip_domains = [
   "tumblr.com", "blogspot.com", "wordpress.com", "medium.com", "substack.com",
   "linktr.ee", "yelp.com", "tripadvisor.com", "linkedin.com", "apple.com",
   "play.google.com", "vimeo.com", "soundcloud.com", "spotify.com",
-  "discord.com", "discord.gg", "t.me", "whatsapp.com",
+  "discord.com", "discord.gg", "t.me", "whatsapp.com", "countryliving.com", "cnn.com", "archive.org",
   # Domain mesin pencari & standar markup agar link SERP tidak dianggap toko
   "duckduckgo.com", "brave.com", "yandex.com", "coccoc.com",
   "yahoo.com", "yahoo.co.jp", "goo.ne.jp", "naver.com", "daum.net", "zum.com",
@@ -362,6 +307,10 @@ skip_domains = [
   "seznam.cz", "onet.pl", "meta.ua", "mail.ru", "rambler.ru",
   "baidu.com", "sogou.com", "so.com", "sm.cn",
   "w3.org", "schema.org", "mozilla.org",
+]
+
+skip_url_substrings = [
+  "etsy.com/listing", "etsy.com/market", "etsy.com/search",
 ]
 
 [seeds]
@@ -391,12 +340,14 @@ engines = [
 
 [engines]
 offset_step = 10
-# Urutan prioritas: engine independen & beragam host duluan, varian regional menyusul
+max_queries_per_engine = 3
+allow_second_pass = true
+max_passes = 4
 order = [
   "brave", "ddg_lite", "marginalia", "bing_global", "ddg_html",
 ]
 enabled = [
-  "ddg_lite", "bing_global", "mojeek", "ecosia", "brave", "marginalia",
+  "brave", "ddg_lite", "marginalia", "bing_global", "ddg_html",
 ]
 
 [engines.templates]

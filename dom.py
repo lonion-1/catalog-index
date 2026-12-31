@@ -24,6 +24,7 @@ class DOM(HTMLParser):
         self.base, self.links, self.images, self.meta = base, [], [], {}
         self.jsonld, self.text, self._a, self._script = [], [], None, None
         self._skip_text = 0
+        self._in_picture = 0
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -50,6 +51,20 @@ class DOM(HTMLParser):
                 self._skip_text += 1
         elif tag == "style":
             self._skip_text += 1
+        elif tag == "picture":
+            self._in_picture += 1
+        elif tag == "source" and self._in_picture:
+            stype = (a.get("type") or "").strip().lower()
+            if not stype or stype.startswith("image/"):
+                s_src = _pick_srcset(a.get("data-srcset") or a.get("srcset") or a.get("src") or "")
+                if s_src and not s_src.lower().startswith("data:"):
+                    self.images.append({"src": urljoin(self.base, s_src), "alt": ""})
+        style = a.get("style") or ""
+        if "url(" in style.lower():
+            for m in re.finditer(r'background(?:-image)?\s*:[^;]*url\(\s*["\']?([^"\')]+)["\']?\s*\)', style, re.I):
+                bg = m.group(1).strip()
+                if bg and not bg.lower().startswith("data:"):
+                    self.images.append({"src": urljoin(self.base, bg), "alt": "hero-bg"})
 
     def handle_data(self, d):
         if self._script is not None:
@@ -77,6 +92,8 @@ class DOM(HTMLParser):
                 self._skip_text -= 1
         elif tag == "style" and self._skip_text > 0:
             self._skip_text -= 1
+        elif tag == "picture" and self._in_picture > 0:
+            self._in_picture -= 1
 
 def parse(base, body):
     d = DOM(base)

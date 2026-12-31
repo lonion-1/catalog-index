@@ -158,8 +158,65 @@ seed_follow_keywords = [
   "links", "resources", "stockist", "directory", "partners", "friends", "guide",
 ]
 engines = [
-  "https://search.brave.com/search?q={q}&offset={p}",
-  "https://lite.duckduckgo.com/lite/?q={q}&s={p30}",
-  "https://www.bing.com/search?format=rss&q={q}&count=20&first={p20}",
-  "https://yandex.com/search/?text={q}&p={p}",
+# --- DuckDuckGo (Netral Global + Regional Multi-Bahasa) ---
+ddg_html     = "https://html.duckduckgo.com/html/?q={q}&s={offset}"
+ddg_lite     = "https://lite.duckduckgo.com/lite/?q={q}&s={offset}"
+ddg_id       = "https://html.duckduckgo.com/html/?q={q}&kl=id-id&s={offset}"
+ddg_my       = "https://html.duckduckgo.com/html/?q={q}&kl=my-ms&s={offset}"
+ddg_sg       = "https://html.duckduckgo.com/html/?q={q}&kl=sg-en&s={offset}"
+ddg_ph       = "https://html.duckduckgo.com/html/?q={q}&kl=ph-en&s={offset}"
+ddg_th       = "https://html.duckduckgo.com/html/?q={q}&kl=th-th&s={offset}"
+ddg_vn       = "https://html.duckduckgo.com/html/?q={q}&kl=vn-vi&s={offset}"
+ddg_jp       = "https://html.duckduckgo.com/html/?q={q}&kl=jp-jp&s={offset}"
+ddg_kr       = "https://html.duckduckgo.com/html/?q={q}&kl=kr-kr&s={offset}"
+
+# --- Bing (Netral Global + Regional Multi-Bahasa) ---
+bing_global  = "https://www.bing.com/search?q={q}&first={offset1}"
+bing_id      = "https://www.bing.com/search?q={q}&first={offset1}&cc=ID&setlang=id"
+bing_my      = "https://www.bing.com/search?q={q}&first={offset1}&cc=MY&setlang=ms"
+bing_ph      = "https://www.bing.com/search?q={q}&first={offset1}&cc=PH&setlang=en"
+bing_th      = "https://www.bing.com/search?q={q}&first={offset1}&cc=TH&setlang=th"
+bing_vn      = "https://www.bing.com/search?q={q}&first={offset1}&cc=VN&setlang=vi"
+bing_jp      = "https://www.bing.com/search?q={q}&first={offset1}&cc=JP&setlang=ja"
+bing_kr      = "https://www.bing.com/search?q={q}&first={offset1}&cc=KR&setlang=ko"
+bing_tw      = "https://www.bing.com/search?q={q}&first={offset1}&cc=TW&setlang=zh-Hant"
+bing_in      = "https://www.bing.com/search?q={q}&first={offset1}&cc=IN&setlang=en"
+
+# --- ASEAN & Asia Timur (Vietnam, Jepang, Korea, Taiwan) ---
+coccoc       = "https://coccoc.com/search?query={q}&page={page}"
+yahoo_jp     = "https://search.yahoo.co.jp/search?p={q}&b={offset1}"
+yahoo_sg     = "https://sg.search.yahoo.com/search?p={q}&b={offset1}"
+yahoo_tw     = "https://tw.search.yahoo.com/search?p={q}&b={offset1}"
+goo_jp       = "https://search.goo.ne.jp/web.jsp?MT={q}&FR={offset1}"
+naver        = "https://search.naver.com/search.naver?query={q}&start={offset1}"
+daum         = "https://search.daum.net/search?q={q}&p={page1}"
+zum          = "https://search.zum.com/search.zum?method=uni&option=accu&query={q}&page={page1}"
+nate         = "https://search.daum.net/nate?w=tot&q={q}&page={page1}"
+
+# --- Independen & Metasearch Global ---
+mojeek       = "https://www.mojeek.com/search?q={q}&s={offset1}"
+aol          = "https://search.aol.com/aol/search?q={q}&b={offset1}"
+ecosia       = "https://www.ecosia.org/search?method=index&q={q}&p={page}"
+qwant_lite   = "https://lite.qwant.com/?q={q}&p={page1}"
+swisscows    = "https://swisscows.com/en/web?query={q}&offset={offset}"
+brave        = "https://search.brave.com/search?q={q}&source=web&offset={page}"
+marginalia   = "https://search.marginalia.nu/search?query={q}&page={page}"
+info_com     = "https://www.info.com/serp?q={q}&page={page1}"
+gibiru       = "https://gibiru.com/results.html?q={q}"
+wiby         = "https://wiby.me/?q={q}&p={page}"
+
+# --- Eropa & Asia Utara (Runet) ---
+seznam       = "https://search.seznam.cz/?q={q}&from={offset}"
+onet_pl      = "https://szukaj.onet.pl/wyniki.html?qt={q}"
+meta_ua      = "https://meta.ua/search.asp?q={q}"
+yandex       = "https://yandex.com/search/?text={q}&p={page}"
+mail_ru      = "https://go.mail.ru/search?q={q}&sf={offset}"
+rambler      = "https://nova.rambler.ru/search?query={q}&page={page1}"
+
+# --- Mainland China ---
+baidu        = "https://www.baidu.com/s?wd={q}&pn={offset}"
+sogou        = "https://www.sogou.com/web?query={q}&page={page1}"
+sogou_weixin = "https://weixin.sogou.com/weixin?type=2&query={q}&page={page1}"
+so360        = "https://www.so.com/s?q={q}&pn={page1}"
+shenma       = "https://m.sm.cn/s?q={q}&page={page1}"
 ]

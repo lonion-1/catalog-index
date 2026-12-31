@@ -4,11 +4,16 @@ max_stores = 400
 delay_seconds = 2.0
 timeout_seconds = 12
 pages_per_query = 5
+max_pages_per_store = 4
+max_images_per_store = 8
+max_image_bytes = 2000000
+image_delay_seconds = 1.0
 
 [filter]
 min_price_majority = 150
 price_band_low = 200
 price_band_high = 700
+idr_to_usd_rate = 16000
 
 [discovery]
 queries = [
@@ -54,6 +59,9 @@ stores = [
   "https://www.etsy.com/shop/MsMalenasVintage", "https://deargolden.com/",
   "https://resurrectionvintage.com/", "https://vintagedresscloset.com/",
   "https://www.amarcordvintagefashion.com/", "https://www.laboutiqueresale.com/",
+]
+seed_keywords = [
+  "vintage", "dress", "boutique", "consignment", "clothing", "fashion",
 ]
 engines = [
   "https://search.brave.com/search?q={q}&offset={p}",

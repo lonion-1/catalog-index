@@ -109,9 +109,9 @@ flat_lay_keywords = ["flat lay", "flat-lay", "flatlay", "still life", "leather w
 queries = [
   "vintage evening dress mannequin",
   "vintage dress dress form boutique",
-  "designer consignment dress mannequin shop",
+  "mid range vintage boutique dress mannequin shop",
   "ghost mannequin evening dress",
-  "modest luxury abaya flat lay boutique",
+  "modest abaya flat lay boutique shop",
   "leather wallet flat lay handmade boutique",
 ]
 
@@ -203,8 +203,8 @@ viewports = [
 
 [filter]
 min_price_majority = 150
-price_band_low = 200
-price_band_high = 700
+price_band_low = 150
+price_band_high = 500
 price_floor_usd = 5
 price_ceiling_usd = 100000
 snowball_min_score = 0
@@ -263,7 +263,7 @@ queries = [
   "vintage dress shop mannequin consignment boutique",
   "designer consignment dresses shop mannequin",
   "vintage evening dress boutique online shop",
-  "luxury resale dresses boutique shop online",
+  "affordable vintage dresses boutique shop online",
   "vintage clothing store dresses dress form shop",
   "antique vintage dress shop online boutique",
   "pre-owned designer dress boutique shop",
@@ -306,7 +306,7 @@ skip_domains = [
   "amarcordvintagefashion.com", "deargolden.com", "resurrectionvintage.com",
   "vintagedresscloset.com", "forestgirlclothing.com", "peachyden.co.uk",
   "marlowandmae.com", "hearttroops.com", "frontierleather.com.au",
-  "scarletdarkness.com", "1stdibs.com", "therealreal.com", "vestiairecollective.com", "fashionphile.com", "rebag.com", "poshmark.com", "depop.com", "chairish.com", "rubylane.com", "loquefueboutique.com", "laboutiqueresale.com",
+  "scarletdarkness.com", "againboutiques.com", "kimsclosetboutique.com", "balenciaga.com", "gucci.com", "louisvuitton.com", "chanel.com", "hermes.com", "dior.com", "prada.com", "1stdibs.com", "therealreal.com", "vestiairecollective.com", "fashionphile.com", "rebag.com", "poshmark.com", "depop.com", "chairish.com", "rubylane.com", "loquefueboutique.com", "laboutiqueresale.com",
   "shop.pinetti.it", "scatoladeltempo.com",
   "tumblr.com", "blogspot.com", "wordpress.com", "medium.com", "substack.com",
   "linktr.ee", "yelp.com", "tripadvisor.com", "linkedin.com", "apple.com",

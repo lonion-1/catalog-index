@@ -158,8 +158,26 @@ jobs:
           DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
         run: python3 -u test_detect.py
 
+      - name: Jalankan image-search queue
+        if: ${{ inputs.mode == 'image' }}
+        env:
+          MINUTES: ${{ inputs.minutes || '15' }}
+          DETECTOR_SHA256: ${{ vars.DETECTOR_SHA256 }}
+        run: |
+          cp image-search/image_queue.py .
+          python3 -u image_queue.py
+          mkdir -p out
+          openssl cms -encrypt -binary -aes-256-cbc -in queue.jsonl -out "out/img-$(date -u +%Y%m%d%H%M).cms" -outform DER recipient.pem
+          rm -f queue.jsonl image_queue.py
+          git config user.name "catalog-index"
+          git config user.email "catalog-index@users.noreply.github.com"
+          git add out
+          git commit -q -m "image queue $(date -u +%FT%TZ)" || exit 0
+          git pull --rebase --autostash -X union -q || git rebase --abort
+          git push -q
+
       - name: Jalankan crawler & enkripsi
-        if: ${{ inputs.mode != 'test' }}
+        if: ${{ inputs.mode != 'test' && inputs.mode != 'image' }}
         env:
           MINUTES: ${{ inputs.minutes || '210' }}
           MAX_STORES: ${{ inputs.max_stores || '' }}

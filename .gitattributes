@@ -1,1 +1,2 @@
 state/seen.sha256 merge=union
+*out merge=union

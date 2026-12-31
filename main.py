@@ -913,7 +913,11 @@ def analyze(start, snowball_out=None):
         dom = parse(url, body)
 
         page_img = 0
-        for im in dom.images:
+        cands = list(dom.images)
+        og_img = (dom.meta.get("image") or dom.meta.get("image:secure_url") or "").strip()
+        if og_img:
+            cands.insert(0, {"src": urljoin(url, og_img), "alt": "og:image"})
+        for im in cands:
             if img_stopped or time.time() >= store_deadline or img_checked >= RUN["max_images_per_store"] or page_img >= RUN["max_images_per_page"]:
                 break
             if not _is_candidate_image(im) or im["src"] in img_seen:
@@ -929,16 +933,18 @@ def analyze(start, snowball_out=None):
                     detected[k] = max(detected[k], d[k])
                 if d["mannequin_likely"]:
                     detected["mannequin_hits"] += 1
-                elif d["face"] > 0.6 and d["hand"] > 0.5 and d["person"] > 0.6 and d["skin_ratio"] > 0.05:
+                elif ((d["face"] > 0.6 and d["hand"] > 0.5 and d["person"] > 0.6 and d["skin_ratio"] > 0.05)
+                      or (d["hand"] >= 0.7 and d["skin_ratio"] >= 0.25)
+                      or (d["face"] >= 0.65 and d["skin_ratio"] >= 0.08)):
                     detected["human_strong_hits"] += 1
                     if EARLY_STOP_HUMAN > 0 and detected["human_strong_hits"] >= EARLY_STOP_HUMAN:
                         img_stopped = True
                         STATS["early_stops"] += 1
                         break
-                elif max(d["face"], d["person"]) > 0.4:
+                elif d["face"] > 0.35 or d["hand"] > 0.45 or d["person"] > 0.4:
                     detected["human_soft_hits"] += 1
             except Exception:
-                pass
+                STATS["img_err"] += 1
 
         alt = " ".join((i["alt"] or "").lower() for i in dom.images)
         human += sum(alt.count(k) for k in HUMAN_ALT_KWS)

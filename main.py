@@ -4,6 +4,7 @@ import html, json, os, re, sys, time, tomllib
 import urllib.request, urllib.robotparser, urllib.error
 from urllib.parse import urlparse, urljoin, quote_plus, unquote
 from dom import parse, products_from_jsonld, sitemap_urls
+from detect import detect
 
 UA = "CatalogIndex/1.0 (polite catalog indexer)"
 CFG = tomllib.load(open(os.environ.get("CONFIG", "config.toml"), "rb"))
@@ -96,6 +97,8 @@ def analyze(start):
     pages, queue, visited = [], [start], set()
     prices, emails, igs = [], set(), set()
     mannequin = human = 0
+    detected = {"face": 0, "hand": 0, "person": 0}
+    img_checked = 0
     catalog_urls, product_urls = [], []
     while queue and len(pages) < 4 and time.time() <= DEADLINE:
         url = queue.pop(0)
@@ -107,6 +110,19 @@ def analyze(start):
             continue
         pages.append(url)
         dom = parse(url, body)
+        if len(pages) == 1:
+            for im in dom.images[:8]:
+                src = im["src"]
+                if not src.startswith("http") or src.endswith((".svg", ".gif")):
+                    continue
+                try:
+                    req = urllib.request.Request(src, headers={"User-Agent": UA})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        d = detect(r.read(2_000_000))
+                    img_checked += 1
+                    for k in detected: detected[k] = max(detected[k], d[k])
+                except Exception:
+                    pass
         alt = " ".join(i["alt"].lower() for i in dom.images)
         human += sum(alt.count(k) for k in
             ("model wearing", "woman wearing", "worn by", "lookbook", "runway", "editorial"))
@@ -180,6 +196,7 @@ def analyze(start):
         "band_200_700_count": len(band),
         "emails": sorted(emails)[:5], "instagram": sorted(igs)[:5],
         "mannequin_signals": mannequin, "human_signals": human,
+        "detected": detected, "images_checked": img_checked,
         "score": score, "ts": int(time.time()),
     }
 

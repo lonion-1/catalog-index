@@ -1,42 +1,50 @@
 #!/usr/bin/env python3
-"""Polite catalog index crawler. Stdlib utama + fallback browser opsional."""
-import hashlib, html, json, math, os, random, re, shutil, signal, subprocess
-import sys, threading, time, tomllib, urllib.error, urllib.request, urllib.robotparser
+"""Polite catalog index crawler: HTTP stdlib -> Obscura (Rust) -> Playwright."""
+import gzip, hashlib, html, io, json, math, os, random, re, shutil, signal
+import subprocess, sys, threading, time, tomllib, urllib.error, urllib.request
+import urllib.robotparser
 from collections import Counter, deque
 from urllib.parse import quote_plus, unquote, urljoin, urlparse
 from detect import detect
 from dom import parse, products_from_jsonld, sitemap_urls
 
 DEFAULT_UA = "CatalogIndex/1.0 (polite catalog indexer)"
-with open(os.environ.get("CONFIG", "config.toml"), "rb") as _cfg_file:
-    CFG = tomllib.load(_cfg_file)
-RUN, FILT, DISC = CFG["run"], CFG["filter"], CFG["discovery"]
-SEEDS = CFG.get("seeds", {})
-ENG_CFG = CFG.get("engines", {})
-BROW = CFG.get("browser", {})
+with open(os.environ.get("CONFIG", "config.toml"), "rb") as _f:
+    CFG = tomllib.load(_f)
+RUN, HTTP, FILT, DISC = CFG["run"], CFG.get("http", {}), CFG["filter"], CFG["discovery"]
+SEEDS, ENG_CFG, BROW = CFG.get("seeds", {}), CFG.get("engines", {}), CFG.get("browser", {})
 RATES = {k.upper(): float(v) for k, v in CFG.get("currency_rates", {"USD": 1.0}).items()}
 
 START_TS = time.time()
 RUN_SECONDS = int(os.environ.get("MINUTES") or RUN["minutes"]) * 60
 DEADLINE = START_TS + RUN_SECONDS
-SOFT_DEADLINE = DEADLINE - min(RUN.get("deadline_margin_seconds", 20), max(0.0, RUN_SECONDS * 0.1))
+SOFT_DEADLINE = DEADLINE - min(RUN.get("deadline_margin_seconds", 25), max(0.0, RUN_SECONDS * 0.1))
 MAX_STORES = int(os.environ.get("MAX_STORES") or RUN["max_stores"])
 SEEN_FILE = os.environ.get("SEEN_FILE") or RUN["seen_file"]
 DEDUP_SALT = os.environ.get("DEDUP_SALT", "")
 RESPECT_ENGINE_ROBOTS = bool(RUN.get("respect_robots_for_engines", True))
-BROW_FOR_ENGINES = bool(BROW.get("use_for_engines", True))
-BROW_FOR_STORES = bool(BROW.get("use_for_stores", True))
-UA_POOL = list(RUN.get("user_agents") or [DEFAULT_UA])
-LANG_POOL = list(RUN.get("accept_languages") or ["en-US,en;q=0.9"])
+RESPECT_STORE_ROBOTS = bool(RUN.get("respect_robots_for_stores", True))
+BROW_FOR_ENGINES = bool(BROW.get(
+    "use_for_engines",
+    RUN.get("use_obscura_fallback", False) or RUN.get("use_playwright_fallback", False),
+))
+BROW_FOR_STORES = bool(RUN.get("browser_fallback_for_stores", BROW.get("use_for_stores", True)))
+MIN_HTML_BYTES = int(RUN.get("browser_fallback_min_html_bytes", 1200))
+STORE_MAX_SECONDS = int(RUN.get("store_max_seconds", 75))
+EARLY_STOP_HUMAN = int(RUN.get("early_stop_human_hits", 1))
+UA_POOL = list(HTTP.get("user_agents") or RUN.get("user_agents") or [DEFAULT_UA])
+LANG_POOL = list(HTTP.get("accept_languages") or RUN.get("accept_languages") or ["en-US,en;q=0.9"])
 OUT = open(os.environ.get("OUT", "out.jsonl"), "a", encoding="utf-8")
 _robots = {}
 _last_progress_ts = START_TS
 
 STATS = {
-    "discovered": 0, "seed_candidates": 0, "skipped_seen": 0, "analyzed": 0,
+    "discovered": 0, "seed_candidates": 0, "skipped_seen": 0,
+    "tried": 0, "skipped_fail": 0, "analyzed": 0, "store_timeouts": 0, "early_stops": 0,
     "drop_invalid": 0, "drop_skip_domain": 0, "drop_skip_sub": 0, "drop_seed": 0,
-    "fetch_ok": 0, "fetch_blocked": 0, "robots_blocked": 0, "http_blocked": 0,
-    "challenge_202": 0, "captcha_blocked": 0, "fetch_timeout": 0, "fetch_err": 0,
+    "fetch_ok": 0, "fetch_blocked": 0, "robots_blocked": 0, "robots_err": 0,
+    "http_blocked": 0, "challenge_202": 0, "captcha_blocked": 0,
+    "fetch_timeout": 0, "fetch_err": 0,
     "obscura_ok": 0, "obscura_err": 0, "pw_ok": 0, "pw_err": 0,
     "img_ok": 0, "img_err": 0, "snowball_queued": 0, "snowball_analyzed": 0, "errors": 0,
 }
@@ -62,10 +70,22 @@ class _SafeDict(dict):
         return ""
 
 def _alarm_handler(signum, frame):
-    raise _DeadlineTimeout("request melebihi batas wall-clock")
+    raise _DeadlineTimeout("batas wall-clock tercapai")
 
 def _log(msg):
     print(msg, flush=True)
+
+def _use_sigalarm():
+    return hasattr(signal, "SIGALRM") and threading.current_thread() is threading.main_thread()
+
+def _parse_viewports(raw):
+    out = []
+    for v in raw or []:
+        if isinstance(v, dict) and v.get("width") and v.get("height"):
+            out.append((int(v["width"]), int(v["height"])))
+        elif isinstance(v, (list, tuple)) and len(v) >= 2:
+            out.append((int(v[0]), int(v[1])))
+    return out or [(1366, 768)]
 
 def _pick_ua_lang():
     return random.choice(UA_POOL), random.choice(LANG_POOL)
@@ -78,11 +98,13 @@ def _maybe_progress(force=False):
     _last_progress_ts = now
     _log(
         f"[progress] t={int(now - START_TS)}s disc={STATS['discovered']} seen={STATS['skipped_seen']} "
+        f"try={STATS['tried']} an={STATS['analyzed']} fail={STATS['skipped_fail']} sto={STATS['store_timeouts']} "
         f"drop={STATS['drop_skip_domain']}/{STATS['drop_skip_sub']}/{STATS['drop_seed']}/{STATS['drop_invalid']} "
-        f"an={STATS['analyzed']} ok={STATS['fetch_ok']} blk={STATS['fetch_blocked']} "
-        f"(rob={STATS['robots_blocked']} http={STATS['http_blocked']} c202={STATS['challenge_202']} cap={STATS['captcha_blocked']}) "
+        f"ok={STATS['fetch_ok']} blk={STATS['fetch_blocked']} "
+        f"(rob={STATS['robots_blocked']}/{STATS['robots_err']} http={STATS['http_blocked']} "
+        f"c202={STATS['challenge_202']} cap={STATS['captcha_blocked']}) "
         f"brw=obs:{STATS['obscura_ok']}/{STATS['obscura_err']},pw:{STATS['pw_ok']}/{STATS['pw_err']} "
-        f"to={STATS['fetch_timeout']} img={STATS['img_ok']}/{STATS['img_err']}"
+        f"to={STATS['fetch_timeout']} img={STATS['img_ok']}/{STATS['img_err']} es={STATS['early_stops']}"
     )
 
 def _sleep_until(seconds, deadline):
@@ -91,14 +113,33 @@ def _sleep_until(seconds, deadline):
         if rem > 0:
             time.sleep(min(seconds, rem))
 
+def _decode_body(raw_bytes, headers, max_bytes):
+    if not raw_bytes:
+        return ""
+    enc = (headers.get("Content-Encoding") or "").lower().strip() if headers else ""
+    if enc == "gzip" or raw_bytes[:2] == b"\x1f\x8b":
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                raw_bytes = gz.read(max_bytes)
+        except Exception:
+            pass
+    charset = "utf-8"
+    try:
+        charset = (headers.get_content_charset() if headers else None) or "utf-8"
+    except (AttributeError, LookupError):
+        pass
+    try:
+        return raw_bytes[:max_bytes].decode(charset, errors="ignore")
+    except LookupError:
+        return raw_bytes[:max_bytes].decode("utf-8", errors="ignore")
+
 def _http_read(req, timeout, max_bytes, deadline=None, accept_check=None):
-    # Bungkus request dengan timeout soket, batas chunk monotonic, dan SIGALRM
     eff_deadline = DEADLINE if deadline is None else min(DEADLINE, deadline)
     remaining = eff_deadline - time.time()
     if remaining <= 0:
         raise _DeadlineTimeout("deadline tercapai")
     eff_timeout = max(1, min(math.ceil(timeout), math.ceil(remaining)))
-    use_alarm = hasattr(signal, "SIGALRM") and threading.current_thread() is threading.main_thread()
+    use_alarm = _use_sigalarm()
     old_handler = None
     req_deadline = time.monotonic() + eff_timeout + 1.0
     try:
@@ -175,19 +216,22 @@ def _allowed(url, deadline=None):
         rp.set_url(robots_url)
         try:
             req = urllib.request.Request(robots_url, headers={"User-Agent": DEFAULT_UA})
-            _, _, raw_bytes, _ = _http_read(req, RUN["robots_timeout_seconds"], 100_000, deadline=deadline)
-            rp.parse(raw_bytes.decode(errors="ignore").splitlines())
+            _, hdrs, raw_bytes, _ = _http_read(req, RUN["robots_timeout_seconds"], 100_000, deadline=deadline)
+            rp.parse(_decode_body(raw_bytes, hdrs, 100_000).splitlines())
+            _robots[host] = rp
         except urllib.error.HTTPError as e:
-            # Sesuai RFC 9309: 401/403 pada robots.txt berarti blokir akses
-            if e.code in (401, 403):
-                rp.parse(["User-agent: *", "Disallow: /"])
+            if e.code in (404, 410):
+                _robots[host] = None
+            elif e.code in (401, 403):
+                _robots[host] = "DENY"
             else:
-                rp = None
+                STATS["robots_err"] += 1
+                _robots[host] = "DENY"
         except Exception:
-            rp = None
-        _robots[host] = rp
-    rp = _robots[host]
-    if rp is not None and not rp.can_fetch(DEFAULT_UA, url):
+            STATS["robots_err"] += 1
+            _robots[host] = "DENY"
+    entry = _robots[host]
+    if entry == "DENY" or (entry is not None and not entry.can_fetch(DEFAULT_UA, url)):
         STATS["robots_blocked"] += 1
         STATS["fetch_blocked"] += 1
         return False
@@ -223,17 +267,17 @@ def fetch_ex(url, accept_types=("html", "xhtml", "json", "xml", "rss"), deadline
         return (not ct) or (not accept_types) or any(t in ct for t in accept_types)
 
     try:
-        status, _, raw_bytes, accepted = _http_read(
+        status, hdrs, raw_bytes, accepted = _http_read(
             req, RUN["timeout_seconds"], RUN["max_body_bytes"], deadline=eff_deadline, accept_check=_ct_ok
         )
         if status == 202:
             STATS["challenge_202"] += 1
             STATS["fetch_blocked"] += 1
-            return status, raw_bytes.decode(errors="ignore"), "challenge_202"
+            return status, _decode_body(raw_bytes, hdrs, RUN["max_body_bytes"]), "challenge_202"
         STATS["fetch_ok"] += 1
         if not accepted:
             return status, "", "filtered_ct"
-        return status, raw_bytes.decode(errors="ignore"), "ok"
+        return status, _decode_body(raw_bytes, hdrs, RUN["max_body_bytes"]), "ok"
     except Exception as e:
         code = getattr(e, "code", None)
         reason_obj = getattr(e, "reason", None)
@@ -247,22 +291,17 @@ def fetch_ex(url, accept_types=("html", "xhtml", "json", "xml", "rss"), deadline
         STATS["fetch_err"] += 1
         return code, "", "error"
 
-def fetch(url, accept_types=("html", "xhtml", "json", "xml", "rss")):
-    status, body, reason = fetch_ex(url, accept_types=accept_types)
-    if status == 200 or body:
-        return status, body
-    return status, "" if reason in ("deadline", "filtered_ct", "ok") else reason
-
-def fetch_image(url):
-    if time.time() >= SOFT_DEADLINE:
+def fetch_image(url, deadline=None):
+    eff_deadline = SOFT_DEADLINE if deadline is None else min(SOFT_DEADLINE, deadline)
+    if time.time() >= eff_deadline:
         return None
     parsed = _safe_urlparse(url)
     if not parsed or parsed.scheme not in ("http", "https") or not parsed.netloc:
         return None
-    if not _allowed(url, deadline=SOFT_DEADLINE):
+    if RESPECT_STORE_ROBOTS and not _allowed(url, deadline=eff_deadline):
         return None
-    _sleep_until(RUN["image_delay_seconds"], SOFT_DEADLINE)
-    if time.time() >= SOFT_DEADLINE:
+    _sleep_until(RUN["image_delay_seconds"], eff_deadline)
+    if time.time() >= eff_deadline:
         return None
     req = urllib.request.Request(url, headers=_build_headers("image/avif,image/webp,image/apng,image/*,*/*;q=0.8"))
     def _is_img(h):
@@ -270,7 +309,7 @@ def fetch_image(url):
         return (not ct) or ct.startswith("image/")
     try:
         _, _, raw_bytes, accepted = _http_read(
-            req, RUN["timeout_seconds"], RUN["max_image_bytes"], deadline=SOFT_DEADLINE, accept_check=_is_img
+            req, RUN["timeout_seconds"], RUN["max_image_bytes"], deadline=eff_deadline, accept_check=_is_img
         )
         if not accepted or not raw_bytes:
             return None
@@ -288,53 +327,139 @@ def fetch_image(url):
             STATS["img_err"] += 1
         return None
 
+def _kill_proc_group(proc):
+    if proc is None:
+        return
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
 class _BrowserFetcher:
-    # Fallback berantai: obscura (Rust, lewat perintah di config.toml) -> Playwright Chromium
     def __init__(self):
+        self.obscura_enabled = bool(RUN.get("use_obscura_fallback", bool(BROW.get("obscura_cmd"))))
         self.obscura_cmd = list(BROW.get("obscura_cmd") or [])
-        self.obscura_bin_ok = None
+        self.obscura_bin = (os.environ.get("OBSCURA_BIN") or RUN.get("obscura_bin") or BROW.get("obscura_bin") or "").strip()
+        self.obscura_path = None
+        self.obscura_ready = None
+        self.obscura_stealth_cfg = bool(RUN.get("obscura_stealth", BROW.get("obscura_stealth", True)))
+        self.obscura_stealth_ok = False
+        self.obscura_timeout = max(4, int(RUN.get("obscura_timeout_seconds", BROW.get("timeout_seconds", 18))))
+        wu = str(RUN.get("obscura_wait_until", "domcontentloaded")).strip().lower()
+        self.obscura_wait_until = wu if wu in ("load", "domcontentloaded", "networkidle0") else "domcontentloaded"
+        self.obscura_wait_s = max(0, int(RUN.get("obscura_wait_seconds", 2)))
         self.obscura_uses = 0
-        self.obscura_max = int(BROW.get("obscura_max_uses", 80))
-        self.pw_enabled = bool(BROW.get("use_playwright", RUN.get("use_playwright_fallback", False)))
+        self.obscura_max = int(RUN.get("obscura_max_uses_per_run", BROW.get("obscura_max_uses", 60)))
+        self._obs_err_logged = 0
+
+        self.pw_enabled = bool(RUN.get("use_playwright_fallback", BROW.get("use_playwright", False)))
         self.pw_broken = False
         self.pw_uses = 0
-        self.pw_max = int(BROW.get("playwright_max_uses", 40))
+        self.pw_max = int(RUN.get("playwright_max_uses_per_run", BROW.get("playwright_max_uses", 20)))
+        self.pw_timeout = max(5, int(RUN.get("playwright_timeout_seconds", BROW.get("timeout_seconds", 20))))
+        pwu = str(RUN.get("playwright_wait_until", "domcontentloaded")).strip().lower()
+        self.pw_wait_until = pwu if pwu in ("load", "domcontentloaded", "networkidle", "commit") else "domcontentloaded"
+        self.pw_settle_ms = max(0, int(RUN.get("playwright_settle_ms", BROW.get("wait_after_load_ms", 1200))))
         self.pw_cm = None
         self.browser = None
-        self.timeout = int(BROW.get("timeout_seconds", 25))
-        self.viewports = BROW.get("viewports") or [[1366, 768]]
+        self._pw_err_logged = 0
+        self.viewports = _parse_viewports(HTTP.get("viewports") or BROW.get("viewports"))
         self.block_resources = set(BROW.get("block_resources") or ["media", "font"])
 
     def enabled(self):
-        has_obs = bool(self.obscura_cmd) and (self.obscura_bin_ok is not False) and self.obscura_uses < self.obscura_max
+        has_obs = self.obscura_enabled and (self.obscura_ready is not False) and self.obscura_uses < self.obscura_max
         has_pw = self.pw_enabled and not self.pw_broken and self.pw_uses < self.pw_max
         return has_obs or has_pw
 
+    def _init_obscura(self):
+        if self.obscura_ready is not None:
+            return self.obscura_ready
+        exe = self.obscura_cmd[0] if self.obscura_cmd else self.obscura_bin
+        resolved = None
+        if exe:
+            if os.path.isfile(exe) and os.access(exe, os.X_OK):
+                resolved = os.path.abspath(exe)
+            else:
+                resolved = shutil.which(exe)
+        if not resolved:
+            self.obscura_ready = False
+            _log(f"[browser] obscura tidak ditemukan/tidak executable ({exe or '-'}); nonaktif")
+            return False
+        self.obscura_path = resolved
+        variant_path = os.path.join(os.path.dirname(resolved), "variant")
+        if os.path.isfile(variant_path):
+            try:
+                with open(variant_path, "r", encoding="utf-8") as vf:
+                    self.obscura_stealth_ok = vf.read().strip().lower() == "stealth"
+            except OSError:
+                self.obscura_stealth_ok = False
+        self.obscura_ready = True
+        _log(f"[browser] obscura aktif (stealth={1 if (self.obscura_stealth_cfg and self.obscura_stealth_ok) else 0} wu={self.obscura_wait_until})")
+        return True
+
     def _run_obscura(self, url, ua, deadline):
-        if not self.obscura_cmd or self.obscura_uses >= self.obscura_max:
-            return None, "", "skip"
-        if self.obscura_bin_ok is None:
-            exe = self.obscura_cmd[0]
-            self.obscura_bin_ok = bool(shutil.which(exe) or os.path.exists(exe))
-            if not self.obscura_bin_ok:
-                _log(f"[browser] binary obscura tidak ditemukan ({exe}); nonaktif")
-        if not self.obscura_bin_ok:
+        if not self.obscura_enabled or self.obscura_uses >= self.obscura_max or not self._init_obscura():
             return None, "", "skip"
         rem = deadline - time.time()
-        if rem <= 2:
+        if rem <= 3:
             return None, "", "deadline"
-        eff_to = max(3, min(self.timeout, int(rem)))
-        cmd = [a.format_map(_SafeDict(url=url, ua=ua, timeout=eff_to)) for a in self.obscura_cmd]
+        eff_to = max(4, min(self.obscura_timeout, int(rem) - 1))
+        if self.obscura_cmd:
+            cmd = [a.format_map(_SafeDict(url=url, ua=ua, timeout=eff_to)) for a in self.obscura_cmd]
+        else:
+            cmd = [
+                self.obscura_path, "fetch", url,
+                "--dump", "html",
+                "--wait-until", self.obscura_wait_until,
+                "--timeout", str(eff_to),
+                "--wait", str(self.obscura_wait_s),
+                "--quiet",
+            ]
+            if self.obscura_stealth_cfg and self.obscura_stealth_ok:
+                cmd.append("--stealth")
+        env = os.environ.copy()
+        budget_ms = str(max(3000, (eff_to - 1) * 1000))
+        env["OBSCURA_SCRIPT_DEADLINE_MS"] = budget_ms
+        env["OBSCURA_FETCH_TIMEOUT_MS"] = budget_ms
         self.obscura_uses += 1
+        proc = None
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=eff_to, shell=False, errors="ignore")
-            if res.returncode == 0 and res.stdout.strip():
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, errors="ignore", start_new_session=True, env=env,
+            )
+            out, err = proc.communicate(timeout=eff_to + 4)
+            if proc.returncode == 0 and out.strip():
                 STATS["obscura_ok"] += 1
-                return 200, res.stdout[:RUN["max_body_bytes"]], "ok_obscura"
+                return 200, out[:RUN["max_body_bytes"]], "ok_obscura"
             STATS["obscura_err"] += 1
+            if self._obs_err_logged < 3:
+                self._obs_err_logged += 1
+                note = "stealth_unsupported" if "stealth" in (err or "").lower() else f"rc={proc.returncode}"
+                _log(f"[browser] obscura gagal ({note})")
             return None, "", "obscura_err"
-        except Exception:
+        except subprocess.TimeoutExpired:
+            _kill_proc_group(proc)
+            try:
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
             STATS["obscura_err"] += 1
+            if self._obs_err_logged < 3:
+                self._obs_err_logged += 1
+                _log(f"[browser] obscura timeout ({eff_to}s)")
+            return None, "", "obscura_timeout"
+        except Exception as e:
+            _kill_proc_group(proc)
+            STATS["obscura_err"] += 1
+            if isinstance(e, OSError):
+                self.obscura_ready = False
+            if self._obs_err_logged < 3:
+                self._obs_err_logged += 1
+                _log(f"[browser] obscura error ({type(e).__name__})")
             return None, "", "obscura_err"
 
     def _ensure_pw(self):
@@ -342,72 +467,96 @@ class _BrowserFetcher:
             return True
         if not self.pw_enabled or self.pw_broken:
             return False
-        try:
-            from playwright.sync_api import sync_playwright
-            self.pw_cm = sync_playwright().start()
-            self.browser = self.pw_cm.chromium.launch(
-                headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
-            )
-            _log("[browser] playwright chromium aktif")
-            return True
-        except Exception as e:
-            self.pw_broken = True
-            _log(f"[browser] playwright gagal start ({type(e).__name__}); nonaktif")
-            return False
+        from playwright.sync_api import sync_playwright
+        self.pw_cm = sync_playwright().start()
+        self.browser = self.pw_cm.chromium.launch(
+            headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+        )
+        _log("[browser] playwright chromium aktif")
+        return True
 
     def _run_pw(self, url, ua, lang, deadline, block_images=False):
         if not self.pw_enabled or self.pw_broken or self.pw_uses >= self.pw_max:
             return None, "", "skip"
         rem = deadline - time.time()
-        if rem <= 3:
+        if rem <= 4:
             return None, "", "deadline"
-        if not self._ensure_pw():
-            return None, "", "skip"
-        eff_ms = max(3000, min(self.timeout, int(rem)) * 1000)
+        eff_to = max(5, min(self.pw_timeout, int(rem) - 1))
+        eff_ms = eff_to * 1000
         self.pw_uses += 1
-        vp = random.choice(self.viewports)
+        vp_w, vp_h = random.choice(self.viewports)
         locale = lang.split(",")[0].split(";")[0].strip() or "en-US"
+        use_alarm = _use_sigalarm()
+        old_handler = None
         ctx = None
+        timed_out = False
         try:
+            if use_alarm:
+                old_handler = signal.signal(signal.SIGALRM, _alarm_handler)
+                signal.alarm(eff_to + 6)
+            if not self._ensure_pw():
+                return None, "", "skip"
             ctx = self.browser.new_context(
                 user_agent=ua, locale=locale,
-                viewport={"width": int(vp[0]), "height": int(vp[1])},
+                viewport={"width": vp_w, "height": vp_h},
                 extra_http_headers={"Accept-Language": lang},
             )
             page = ctx.new_page()
             blocked = set(self.block_resources) | ({"image"} if block_images else set())
             if blocked:
                 page.route("**/*", lambda rt: rt.abort() if rt.request.resource_type in blocked else rt.continue_())
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=eff_ms)
-            wait_ms = int(BROW.get("wait_after_load_ms", 1200))
-            if wait_ms > 0:
+            resp = page.goto(url, wait_until=self.pw_wait_until, timeout=eff_ms)
+            if self.pw_settle_ms > 0:
                 rem_ms = max(0, int((deadline - time.time()) * 1000) - 500)
-                page.wait_for_timeout(min(wait_ms, rem_ms))
+                page.wait_for_timeout(min(self.pw_settle_ms, rem_ms))
             body = page.content()[:RUN["max_body_bytes"]]
             STATS["pw_ok"] += 1
             return (resp.status if resp else 200), body, "ok_pw"
-        except Exception:
+        except _DeadlineTimeout:
+            timed_out = True
+            self.pw_broken = True
+            self.browser = None
+            self.pw_cm = None
             STATS["pw_err"] += 1
+            _log(f"[browser] playwright watchdog timeout ({eff_to}s); nonaktif")
+            return None, "", "pw_timeout"
+        except Exception as e:
+            if self.browser is None:
+                self.pw_broken = True
+            STATS["pw_err"] += 1
+            if self._pw_err_logged < 3:
+                self._pw_err_logged += 1
+                _log(f"[browser] playwright error ({type(e).__name__})")
             return None, "", "pw_err"
         finally:
-            if ctx is not None:
-                try: ctx.close()
-                except Exception: pass
+            if use_alarm:
+                signal.alarm(0)
+                if old_handler is not None:
+                    signal.signal(signal.SIGALRM, old_handler)
+            if ctx is not None and not timed_out:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
 
-    def fetch(self, url, deadline, block_images=False):
+    def fetch(self, url, deadline, block_images=False, min_bytes=0):
         ua, lang = _pick_ua_lang()
         st, body, rsn = self._run_obscura(url, ua, deadline)
-        if st == 200 and body and not _looks_like_captcha(body):
+        if st == 200 and body and not _looks_like_captcha(body) and len(body) >= min_bytes:
             return st, body, rsn
         if rsn == "deadline":
             return None, "", "deadline"
         return self._run_pw(url, ua, lang, deadline, block_images=block_images)
 
     def close(self):
+        if self.pw_broken:
+            return
         for obj, fn in ((self.browser, "close"), (self.pw_cm, "stop")):
             if obj is not None:
-                try: getattr(obj, fn)()
-                except Exception: pass
+                try:
+                    getattr(obj, fn)()
+                except Exception:
+                    pass
 
 _BROWSER = _BrowserFetcher()
 
@@ -432,7 +581,7 @@ def _make_engine(name, tpl, step):
 def _load_engines():
     tmpls = ENG_CFG.get("templates")
     page_steps = ENG_CFG.get("page_steps", {})
-    default_step = int(RUN.get("engine_page_step", 10))
+    default_step = int(ENG_CFG.get("offset_step", RUN.get("engine_page_step", 10)))
     disabled = set(ENG_CFG.get("disabled", []))
     enabled = ENG_CFG.get("enabled")
     order = ENG_CFG.get("order", [])
@@ -487,7 +636,9 @@ def _collect_seed_candidates(seed_deadline, max_cap):
             if cur in visited:
                 continue
             visited.add(cur)
-            status, body, reason = fetch_ex(cur, accept_types=("html", "xhtml"), deadline=seed_deadline)
+            status, body, reason = fetch_ex(
+                cur, accept_types=("html", "xhtml"), deadline=seed_deadline, check_robots=RESPECT_STORE_ROBOTS
+            )
             if first_status == "-":
                 first_status, first_reason = str(status), reason
             if status != 200 or not body:
@@ -543,7 +694,6 @@ def discover(seen_hashes, engine_state):
     skip_domains = [d.lower() for d in DISC["skip_domains"]]
     skip_subs = [s.lower() for s in DISC["skip_host_substrings"]]
     skip_seed_hosts = _seed_hosts() if DISC["skip_seed_stores"] else set()
-    # Juga abaikan domain search engine agar tautan navigasi SERP tidak lolos jadi kandidat toko
     eng_hosts = {st["host"].removeprefix("www.") for st in engine_state if st["host"] != "unknown"}
     skip_domains_all = list(set(skip_domains) | eng_hosts)
 
@@ -655,7 +805,7 @@ def discover(seen_hashes, engine_state):
                 if host_blk[st["host"]] >= max_host_blk and st["host"] not in host_tripped:
                     host_tripped.add(st["host"])
                     _log(f"[engine-host] {st['host']} TRIPPED ({host_blk[st['host']]} blokir beruntun)")
-            _maybe_progress()
+                _maybe_progress()
 
 PRICE = re.compile(r'(A\$|C\$|€|£|\$|\b(?:USD|EUR|GBP|AUD|CAD|SGD|NZD|IDR|Rp)\b)\s?([\d][\d.,]*)', re.I)
 SYMBOL_TO_CURR = {
@@ -708,6 +858,7 @@ def analyze(start, snowball_out=None):
     sp = _safe_urlparse(start)
     if not sp:
         return None
+    store_deadline = min(SOFT_DEADLINE, time.time() + STORE_MAX_SECONDS)
     base_host = sp.netloc.lower().removeprefix("www.")
     origin = f"{sp.scheme}://{sp.netloc}"
     pages, visited, prod_queue, cat_queue, contact_queue = [], set(), [], [], []
@@ -719,8 +870,9 @@ def analyze(start, snowball_out=None):
         "mannequin_likely": False, "mannequin_hits": 0, "human_strong_hits": 0, "human_soft_hits": 0,
     }
     img_checked, catalog_urls, product_urls = 0, [], []
-    has_product_page = has_contact_page = shopify_json_ok = used_browser = False
+    has_product_page = has_contact_page = shopify_json_ok = used_browser = img_stopped = False
     max_pages, max_queue = RUN["max_pages_per_store"], RUN["max_queue_size"]
+    max_iters = max_pages * 3 + 5
 
     def _next_url():
         if not pages and start not in visited: return start
@@ -731,17 +883,25 @@ def analyze(start, snowball_out=None):
         if contact_queue: return contact_queue.pop(0)
         return None
 
-    while len(pages) < max_pages and time.time() < SOFT_DEADLINE:
+    iters = 0
+    while len(pages) < max_pages and iters < max_iters and time.time() < store_deadline:
+        iters += 1
         url = _next_url()
         if not url:
             break
         if url in visited:
             continue
         visited.add(url)
-        status, body, reason = fetch_ex(url, accept_types=("html", "xhtml"))
+        status, body, reason = fetch_ex(
+            url, accept_types=("html", "xhtml"), deadline=store_deadline, check_robots=RESPECT_STORE_ROBOTS
+        )
         if reason != "robots" and not used_browser and BROW_FOR_STORES and _BROWSER.enabled():
-            if reason in ("http_blocked", "challenge_202") or (status == 200 and (len(body) < 1500 or _looks_like_captcha(body))):
-                bs, bbody, brsn = _BROWSER.fetch(url, SOFT_DEADLINE, block_images=False)
+            if reason in ("http_blocked", "challenge_202") or (
+                status == 200 and (len(body) < MIN_HTML_BYTES or _looks_like_captcha(body))
+            ):
+                bs, bbody, brsn = _BROWSER.fetch(
+                    url, store_deadline, block_images=False, min_bytes=min(400, MIN_HTML_BYTES)
+                )
                 if bs == 200 and bbody:
                     status, body, reason, used_browser = bs, bbody, brsn, True
         if status != 200 or not body:
@@ -754,13 +914,13 @@ def analyze(start, snowball_out=None):
 
         page_img = 0
         for im in dom.images:
-            if time.time() >= SOFT_DEADLINE or img_checked >= RUN["max_images_per_store"] or page_img >= RUN["max_images_per_page"]:
+            if img_stopped or time.time() >= store_deadline or img_checked >= RUN["max_images_per_store"] or page_img >= RUN["max_images_per_page"]:
                 break
             if not _is_candidate_image(im) or im["src"] in img_seen:
                 continue
             img_seen.add(im["src"])
             try:
-                data = fetch_image(im["src"])
+                data = fetch_image(im["src"], deadline=store_deadline)
                 if not data:
                     continue
                 d = detect(data, min_dim=RUN["min_image_dim"])
@@ -771,6 +931,10 @@ def analyze(start, snowball_out=None):
                     detected["mannequin_hits"] += 1
                 elif d["face"] > 0.6 and d["hand"] > 0.5 and d["person"] > 0.6 and d["skin_ratio"] > 0.05:
                     detected["human_strong_hits"] += 1
+                    if EARLY_STOP_HUMAN > 0 and detected["human_strong_hits"] >= EARLY_STOP_HUMAN:
+                        img_stopped = True
+                        STATS["early_stops"] += 1
+                        break
                 elif max(d["face"], d["person"]) > 0.4:
                     detected["human_soft_hits"] += 1
             except Exception:
@@ -832,13 +996,18 @@ def analyze(start, snowball_out=None):
                 if u not in visited and u not in queued and len(cat_queue) < max_queue:
                     cat_queue.append(u); queued.add(u)
 
+    if time.time() >= store_deadline and time.time() < SOFT_DEADLINE:
+        STATS["store_timeouts"] += 1
     if not pages:
         return None
     store_currency = jsonld_currencies.most_common(1)[0][0] if jsonld_currencies else (
         text_currencies.most_common(1)[0][0] if text_currencies else "USD"
     )
-    if time.time() < SOFT_DEADLINE:
-        status, body, _ = fetch_ex(origin + "/products.json?limit=50", accept_types=("json",))
+    if time.time() < store_deadline:
+        status, body, _ = fetch_ex(
+            origin + "/products.json?limit=50", accept_types=("json",),
+            deadline=store_deadline, check_robots=RESPECT_STORE_ROBOTS,
+        )
         if status == 200 and body:
             try:
                 products = json.loads(body).get("products", [])
@@ -853,8 +1022,11 @@ def analyze(start, snowball_out=None):
                             if usd is not None: prices_usd.append(usd)
             except Exception:
                 pass
-    if time.time() < SOFT_DEADLINE:
-        status, body, _ = fetch_ex(origin + "/sitemap.xml", accept_types=("xml", "rss", "text/plain"))
+    if time.time() < store_deadline:
+        status, body, _ = fetch_ex(
+            origin + "/sitemap.xml", accept_types=("xml", "rss", "text/plain"),
+            deadline=store_deadline, check_robots=RESPECT_STORE_ROBOTS,
+        )
         if status == 200 and body:
             sub_sitemaps = []
             for u in sitemap_urls(body):
@@ -862,10 +1034,13 @@ def analyze(start, snowball_out=None):
                     product_urls.append(u)
                 elif "sitemap_product" in u.lower() and u.lower().endswith(".xml"):
                     sub_sitemaps.append(u)
-            if time.time() < SOFT_DEADLINE and RUN["follow_product_sitemap"] and sub_sitemaps and not any(
+            if time.time() < store_deadline and RUN["follow_product_sitemap"] and sub_sitemaps and not any(
                 any(p in x.lower() for p in PRODUCT_PATS) for x in product_urls
             ):
-                s2, s2_body, _ = fetch_ex(sub_sitemaps[0], accept_types=("xml", "rss", "text/plain"))
+                s2, s2_body, _ = fetch_ex(
+                    sub_sitemaps[0], accept_types=("xml", "rss", "text/plain"),
+                    deadline=store_deadline, check_robots=RESPECT_STORE_ROBOTS,
+                )
                 if s2 == 200 and s2_body:
                     for u in sitemap_urls(s2_body):
                         if any(p in u.lower() for p in PRODUCT_PATS) and u not in product_urls:
@@ -930,13 +1105,18 @@ def main():
     def _process_store(key_hash, start, from_snowball=False):
         nonlocal n
         t0, sb_found = time.time(), []
+        STATS["tried"] += 1
         try:
             row = analyze(start, snowball_out=sb_found)
         except Exception as e:
             STATS["errors"] += 1
-            _log(f"[error] analyze #{n + 1} ({type(e).__name__}: {e})")
+            STATS["skipped_fail"] += 1
+            _log(f"[error] analyze #{STATS['tried']} ({type(e).__name__})")
+            _maybe_progress()
             return
         if not row:
+            STATS["skipped_fail"] += 1
+            _maybe_progress()
             return
         OUT.write(json.dumps(row, ensure_ascii=False) + "\n")
         OUT.flush()
@@ -958,7 +1138,8 @@ def main():
 
     _log(
         f"[start] max_stores={MAX_STORES} min={round(RUN_SECONDS / 60, 1)} eng={len(engine_state)} "
-        f"seen={len(seen_hashes)} salt={'on' if DEDUP_SALT else 'off'} eng_rob={int(RESPECT_ENGINE_ROBOTS)}"
+        f"ua={len(UA_POOL)} seen={len(seen_hashes)} salt={'on' if DEDUP_SALT else 'off'} "
+        f"rob_e={int(RESPECT_ENGINE_ROBOTS)} rob_s={int(RESPECT_STORE_ROBOTS)} store_cap={STORE_MAX_SECONDS}s"
     )
     try:
         for key_hash, start in discover(seen_hashes, engine_state):
@@ -978,7 +1159,7 @@ def main():
         try:
             _save_seen(SEEN_FILE, seen_hashes, RUN["max_seen_entries"])
         except Exception as e:
-            _log(f"[error] gagal menyimpan state deduplikasi: {type(e).__name__}: {e}")
+            _log(f"[error] gagal menyimpan state deduplikasi: {type(e).__name__}")
         STATS["analyzed"] = n
         STATS["engines"] = [
             {k: st[k] for k in ("name", "host", "ok", "browser_ok", "empty", "robots", "http_blk", "captcha", "err", "tripped", "trip_reason")}
@@ -992,3 +1173,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
